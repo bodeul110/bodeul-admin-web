@@ -1,11 +1,17 @@
 import {useEffect, useRef, useState, type FormEvent} from "react";
+import {Icon} from "./Icon";
 import type {User as FirebaseUser} from "firebase/auth";
 import {BodeulApiError, fetchAdminPayment, transitionAdminPayment} from "../bodeulApi";
 import {availablePaymentTargets, PAYMENT_LABELS, type AdminPaymentPayload, type PaymentCommand, type PaymentTarget} from "../adminPayment";
 
-type Props = {currentUser: FirebaseUser; appointmentRequestId: string; apiBaseUrl: string};
+type Props = {
+  currentUser: FirebaseUser;
+  appointmentRequestId: string;
+  apiBaseUrl: string;
+  onBusyChange: (busy: boolean) => void;
+};
 
-export function AdminPaymentPanel({currentUser, appointmentRequestId, apiBaseUrl}: Props) {
+export function AdminPaymentPanel({currentUser, appointmentRequestId, apiBaseUrl, onBusyChange}: Props) {
   const [data, setData] = useState<AdminPaymentPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -56,6 +62,7 @@ export function AdminPaymentPanel({currentUser, appointmentRequestId, apiBaseUrl
     };
     if (!pending && !window.confirm(`${payment.publicCode} 예약을 '${PAYMENT_LABELS[command.targetStatus]}' 상태로 기록할까요?\n실제 송금이나 환불을 실행하지 않습니다.`)) return;
     submission.current = true;
+    onBusyChange(true);
     setSaving(true);
     setPending(command);
     setError("");
@@ -63,6 +70,7 @@ export function AdminPaymentPanel({currentUser, appointmentRequestId, apiBaseUrl
     try {
       setData(await transitionAdminPayment(currentUser, appointmentRequestId, command, apiBaseUrl));
       setPending(null);
+      onBusyChange(false);
       setTarget("");
       setAmount("");
       setReason("");
@@ -72,6 +80,7 @@ export function AdminPaymentPanel({currentUser, appointmentRequestId, apiBaseUrl
       // 전송 결과가 불명확할 때 작업 ID와 원문을 보존하여 중복 처리를 막는다.
       if (status !== null && status >= 400 && status < 500) {
         setPending(null);
+        onBusyChange(false);
         setStale(true);
         setError(`${errorMessage(failure)} 최신 정보를 다시 조회해 주세요.`);
       } else {
@@ -96,7 +105,7 @@ export function AdminPaymentPanel({currentUser, appointmentRequestId, apiBaseUrl
         <h2 id="admin-payment-heading" className="text-base font-semibold text-gray-900">무통장입금 처리</h2>
         <button type="button" onClick={() => { void reload(); }} disabled={loading || saving || Boolean(pending)}
           title="결제 정보 다시 조회" aria-label="결제 정보 다시 조회"
-          className="h-9 w-9 shrink-0 rounded-md border border-gray-300 text-xl text-gray-700 disabled:opacity-40">↻</button>
+          className="icon-button border border-gray-300 bg-white"><Icon name="refresh-cw" size={16} /></button>
       </header>
       {loading && <p role="status" className="text-sm text-gray-500">결제 정보를 확인하고 있습니다.</p>}
       {error && <p role="alert" className="break-words text-sm text-red-700">{error}</p>}

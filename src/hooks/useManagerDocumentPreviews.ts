@@ -102,11 +102,13 @@ export function useManagerDocumentPreviews<TManager, TKey extends string, TPrevi
     loadedPreviewsRef.current = null;
   }, [disposeState]);
 
-  if (!selectedManager) {
-    return createIdleState();
+  function clearPreviews() {
+    // 같은 매니저를 다시 열어도 이전 조회의 폐기된 URL과 확인 증거를 사용하지 않는다.
+    setLoadedManagerKey("");
+    setLoadedPreviews(createIdleState());
   }
-  if (loadedManagerKey !== getManagerKey(selectedManager)) {
-    return createLoadingState();
-  }
-  return loadedPreviews;
+
+  const previews = !selectedManager ? createIdleState()
+    : loadedManagerKey === getManagerKey(selectedManager) ? loadedPreviews : createLoadingState();
+  return {previews, clearPreviews};
 }

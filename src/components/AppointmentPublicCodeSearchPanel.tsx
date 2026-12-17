@@ -1,4 +1,6 @@
-import {useState} from "react";
+import {Icon} from "./Icon";
+import {normalizePublicCode} from "../appointmentSearch";
+import {useRef, useState} from "react";
 import type {FormEvent} from "react";
 import type {User as FirebaseUser} from "firebase/auth";
 import {AdminPaymentPanel} from "./AdminPaymentPanel";
@@ -29,18 +31,29 @@ export function AppointmentPublicCodeSearchPanel({
   const [message, setMessage] = useState("");
   const [assigning, setAssigning] = useState(false);
   const [searchRevision, setSearchRevision] = useState(0);
+  const input = useRef<HTMLInputElement>(null);
+  const [paymentBusy, setPaymentBusy] = useState(false);
+  const locked = isLoading || assigning || paymentBusy;
   const isApiMode = dataBackend === "api";
+
+  function changeCode(code: string) {
+    if (locked) return;
+    setPublicCode(code);
+    setItem(null);
+    setMessage("");
+  }
 
   async function search(event: FormEvent) {
     event.preventDefault();
-    if (!currentUser || !isApiMode || isLoading || assigning) {
+    if (!currentUser || !isApiMode || locked) {
       return;
     }
 
-    const normalizedCode = publicCode.trim().toUpperCase();
-    if (!/^BD-[A-Z0-9]{6}$/u.test(normalizedCode)) {
+    const normalizedCode = normalizePublicCode(publicCode);
+    if (!normalizedCode) {
       setItem(null);
-      setMessage("BD- 뒤에 영문 대문자 또는 숫자 6자리를 입력해 주세요.");
+      setMessage("예약 코드는 영문 또는 숫자 6자리입니다. 예: BD-ABC123 또는 ABC123");
+      input.current?.focus();
       return;
     }
 
@@ -61,50 +74,45 @@ export function AppointmentPublicCodeSearchPanel({
   }
 
   return (
-    <div className="space-y-4">
-      <header>
-        <h1 className="text-base font-semibold text-gray-900">예약 코드 검색</h1>
-      </header>
-
-      <form onSubmit={(event) => { void search(event); }} className="flex max-w-xl gap-2">
-        <label className="flex-1">
-          <span className="mb-1 block text-xs font-medium text-gray-700">예약 코드</span>
-          <input
-            disabled={isLoading || assigning}
-            value={publicCode}
-            onChange={(event) => setPublicCode(event.target.value.toUpperCase())}
-            placeholder="BD-ABC123"
-            autoComplete="off"
-            maxLength={9}
-            className="w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium uppercase text-gray-900 shadow-sm outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100"
-          />
-        </label>
-        <button
-          type="submit"
-          disabled={!currentUser || !isApiMode || isLoading || assigning}
-          className="mt-6 h-10 rounded-md bg-blue-600 px-4 text-sm font-medium text-white shadow-sm transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {isLoading ? "검색 중" : "검색"}
-        </button>
+    <div className="max-w-3xl space-y-5">
+      <form onSubmit={search} className="max-w-xl">
+        <label htmlFor="public-code" className="mb-2 block font-medium">예약 코드</label>
+        <div className="flex gap-2">
+          <div className="relative min-w-0 flex-1">
+            <input id="public-code" ref={input} disabled={locked} value={publicCode} spellCheck={false}
+              onChange={(event) => changeCode(event.target.value)}
+              placeholder="BD-ABC123" autoComplete="off" autoCapitalize="characters"
+              aria-describedby={message ? "code-message" : undefined}
+              className="admin-field block w-full pr-10 uppercase" />
+            {publicCode && <button type="button" className="icon-button absolute top-0 right-0"
+              disabled={locked} aria-label="예약 코드 지우기" title="예약 코드 지우기"
+              onClick={() => { changeCode(""); input.current?.focus(); }}><Icon name="x" size={16} /></button>}
+          </div>
+          <button type="submit" disabled={!currentUser || !isApiMode || locked}
+            className="primary-action min-w-20">
+            <Icon name={isLoading ? "loader-circle" : "search"} size={16} className={isLoading ? "motion-safe:animate-spin" : ""} />
+            {isLoading ? "검색 중" : "검색"}
+          </button>
+        </div>
       </form>
 
       {!isApiMode && (
         <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-700">
-          PostgreSQL API 모드에서만 예약 코드를 검색할 수 있습니다.
+          현재 환경에서는 예약을 검색할 수 없습니다.
         </p>
       )}
       {message && (
-        <p className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+        <p id="code-message" role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
           {message}
         </p>
       )}
 
       {item && (
-        <section className="max-w-3xl overflow-hidden rounded-md border border-gray-200 bg-white shadow-sm">
+        <section aria-label="예약 정보" className="overflow-hidden rounded-lg border border-gray-200 bg-white">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-gray-200 px-4 py-3">
             <div>
               <p className="text-xs font-medium text-gray-500">예약 코드</p>
-              <p className="mt-1 text-lg font-semibold text-gray-900">{item.publicCode}</p>
+              <p role="status" className="mt-1 text-lg font-semibold text-gray-900">{item.publicCode}</p>
             </div>
             <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-medium text-blue-700">
               {statusLabel(item.status)}
@@ -129,7 +137,7 @@ export function AppointmentPublicCodeSearchPanel({
       )}
       {item && currentUser && isApiMode && item.paymentMethod === "BANK_TRANSFER" && (
         <AdminPaymentPanel key={`${currentUser.uid}:${item.id}:${apiBaseUrl}`} currentUser={currentUser}
-          appointmentRequestId={item.id} apiBaseUrl={apiBaseUrl} />
+          appointmentRequestId={item.id} apiBaseUrl={apiBaseUrl} onBusyChange={setPaymentBusy} />
       )}
     </div>
   );
