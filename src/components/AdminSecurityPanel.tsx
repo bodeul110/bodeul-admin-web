@@ -135,28 +135,29 @@ export function AdminSecurityPanel({currentUser}: AdminSecurityPanelProps) {
   return (
     <div className="space-y-8">
       <header>
-        <h1 className="text-base font-semibold text-gray-900">관리자 권한과 감사</h1>
-        <p className="mt-1 text-xs text-gray-500">
+        <p className="text-sm text-gray-600">
           앱 사용자 UUID 기준으로 최소권한을 부여하고 모든 변경 사유를 남깁니다.
         </p>
       </header>
 
       {errorMessage && (
-        <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+        <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
           {errorMessage}
         </div>
       )}
 
       <section className="space-y-3">
         <h2 className="text-sm font-semibold text-gray-900">역할 부여·변경</h2>
-        <div className="grid gap-3 border-y border-gray-200 py-4 lg:grid-cols-[minmax(260px,1fr)_180px_minmax(300px,1.2fr)_auto]">
+        <div className="grid gap-3 border-y border-gray-200 py-4 sm:grid-cols-2 xl:grid-cols-[minmax(260px,1fr)_180px_minmax(300px,1.2fr)_auto]">
           <input
+            aria-label="대상 관리자 UUID"
             value={targetAdminUserId}
             onChange={(event) => setTargetAdminUserId(event.target.value)}
-            placeholder="대상 app_users UUID"
+            placeholder="대상 관리자 UUID"
             className="rounded-md border border-gray-300 px-3 py-2 text-sm"
           />
           <select
+            aria-label="관리자 역할"
             value={selectedRole}
             onChange={(event) => setSelectedRole(event.target.value as AdminDetailRole)}
             className="rounded-md border border-gray-300 px-3 py-2 text-sm"
@@ -166,6 +167,7 @@ export function AdminSecurityPanel({currentUser}: AdminSecurityPanelProps) {
             ))}
           </select>
           <input
+            aria-label="권한 변경 사유"
             value={reason}
             onChange={(event) => setReason(event.target.value)}
             placeholder="변경 사유 10~500자"
@@ -209,11 +211,18 @@ export function AdminSecurityPanel({currentUser}: AdminSecurityPanelProps) {
       <section className="space-y-3">
         <h2 className="text-sm font-semibold text-gray-900">긴급 원본 접근 승인</h2>
         <p className="text-xs text-gray-500">다른 최고 관리자에게만 최대 60분 동안 부여할 수 있습니다.</p>
-        <div className="grid gap-3 border-y border-gray-200 py-4 lg:grid-cols-[minmax(260px,1fr)_120px_minmax(300px,1.2fr)_auto]">
-          <input value={breakGlassTargetId} onChange={(event) => setBreakGlassTargetId(event.target.value)} placeholder="대상 최고 관리자 UUID" className="rounded-md border border-gray-300 px-3 py-2 text-sm" />
-          <input type="number" min={1} max={60} value={breakGlassMinutes} onChange={(event) => setBreakGlassMinutes(Number(event.target.value))} className="rounded-md border border-gray-300 px-3 py-2 text-sm" />
-          <input value={breakGlassReason} onChange={(event) => setBreakGlassReason(event.target.value)} placeholder="긴급 접근 사유 10~500자" maxLength={500} className="rounded-md border border-gray-300 px-3 py-2 text-sm" />
-          <button type="button" onClick={() => void grantBreakGlass()} disabled={isBusy} className="rounded-md bg-amber-600 px-4 py-2 text-sm font-semibold text-white disabled:bg-amber-300">승인</button>
+        <div className="grid gap-3 border-y border-gray-200 py-4 sm:grid-cols-2 xl:grid-cols-[minmax(260px,1fr)_120px_minmax(300px,1.2fr)_auto]">
+          <input value={breakGlassTargetId} onChange={(event) => setBreakGlassTargetId(event.target.value)}
+            aria-label="대상 최고 관리자 UUID" placeholder="대상 최고 관리자 UUID" className="admin-field min-w-0" />
+          <label className="flex items-center gap-2">
+            <input type="number" min={1} max={60} value={breakGlassMinutes} aria-label="긴급 접근 허용 시간(분)"
+              onChange={(event) => setBreakGlassMinutes(Number(event.target.value))} className="admin-field min-w-0 flex-1" />
+            <span>분</span>
+          </label>
+          <input value={breakGlassReason} onChange={(event) => setBreakGlassReason(event.target.value)}
+            aria-label="긴급 접근 사유" placeholder="긴급 접근 사유 10~500자" maxLength={500} className="admin-field min-w-0" />
+          <button type="button" onClick={() => void grantBreakGlass()} disabled={isBusy}
+            className="min-h-10 whitespace-nowrap rounded-md bg-amber-800 px-4 py-2 font-semibold text-white hover:bg-amber-900 disabled:opacity-50">긴급 접근 승인</button>
         </div>
       </section>
 

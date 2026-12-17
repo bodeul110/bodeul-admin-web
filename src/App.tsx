@@ -28,20 +28,20 @@ import {
   type AdminManagerReviewItem,
 } from "./bodeulApi";
 import { AdminAuthScreen } from "./components/AdminAuthScreen";
-import { AdminShell, type ManagerListLoadState } from "./components/AdminShell";
+import { AdminShell, type ManagerListLoadState, type MenuKey } from "./components/AdminShell";
 import { AppointmentPublicCodeSearchPanel } from "./components/AppointmentPublicCodeSearchPanel";
 import { AdminSecurityPanel } from "./components/AdminSecurityPanel";
 import { HospitalGuideApiPanel } from "./components/HospitalGuideApiPanel";
 import { ManagerApprovalList } from "./components/ManagerApprovalList";
+import { AccessReasonDialog } from "./components/AdminDialog";
+import { documentCount, initialFilter, type ManagerFilter, type ManagerStatus } from "./managerQueue";
 import { ManagerReviewModal } from "./components/ManagerReviewModal";
 import { useAdminIdleSession } from "./hooks/useAdminIdleSession";
 import { useManagerDocumentPreviews } from "./hooks/useManagerDocumentPreviews";
 
 type ManagerDocumentKey = "license" | "nursingLicense";
 type ChecklistStatus = "미확인" | "확인 완료";
-type ManagerStatus = "대기" | "검토중" | "승인됨" | "반려";
 type ReviewStatus = "APPROVED" | "REJECTED";
-type MenuKey = "dashboard" | "approval" | "appointmentSearch" | "hospitalGuides" | "security";
 type PreviewStatus = "idle" | "loading" | "ready" | "missing" | "error";
 
 type MfaFactorOption = {
@@ -70,6 +70,7 @@ type Manager = {
   email: string;
   phone: string;
   date: string;
+  joinedAt: number;
   status: ManagerStatus;
   documentSummary: string;
   reviewNote: string;
@@ -147,7 +148,8 @@ function toManager(item: AdminManagerReviewItem): Manager {
     name: item.name,
     email: item.maskedEmail,
     phone: item.maskedPhone,
-    date: item.createdAt ? new Date(item.createdAt).toLocaleDateString("ko-KR") : "",
+    joinedAt: Date.parse(item.createdAt) || 0,
+    date: Date.parse(item.createdAt) ? new Date(item.createdAt).toLocaleDateString("ko-KR") : "",
     status: mapManagerStatus(item.status),
     documentSummary: item.documentSummary,
     reviewNote: item.reviewNote,
@@ -215,81 +217,23 @@ async function resolveDocumentPreview(
   }
 }
 
-function getUploadedDocumentCount(manager: Manager): number {
-  return DOCUMENTS.filter((documentInfo) => Boolean(manager.documentFiles[documentInfo.key]?.fullPath)).length;
-}
-
 function getUploadedDocumentLabels(manager: Manager): string[] {
   return DOCUMENTS
     .filter((documentInfo) => Boolean(manager.documentFiles[documentInfo.key]?.fullPath))
     .map((documentInfo) => documentInfo.label);
 }
 
-function summarizeManagerText(value: string, maxLength = 72): string {
-  const normalized = value.replace(/\s+/g, " ").trim();
-  if (!normalized) {
-    return "";
-  }
-  if (normalized.length <= maxLength) {
-    return normalized;
-  }
-  return `${normalized.slice(0, maxLength - 1)}…`;
-}
-
-function retainServerMask(value: string): string {
-  return value || "-";
-}
-
-function Dashboard({ managers, ready }: { managers: Manager[]; ready: boolean }) {
-  const pendingCount = useMemo(
-    () => managers.filter((manager) => manager.status === "대기").length,
-    [managers],
-  );
-  const reviewingCount = useMemo(
-    () => managers.filter((manager) => manager.status === "검토중").length,
-    [managers],
-  );
-  const approvedCount = useMemo(
-    () => managers.filter((manager) => manager.status === "승인됨").length,
-    [managers],
-  );
-
-  return (
-    <div className="space-y-4">
-      <header>
-        <h1 className="text-base font-semibold text-gray-900">대시보드 요약</h1>
-        <p className="mt-1 text-xs text-gray-500">
-          관리자 웹에서 확인 중인 매니저 승인 현황입니다.
-        </p>
-      </header>
-
-      <div className="grid gap-3 md:grid-cols-3">
-        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">승인 대기</p>
-          <p className="mt-2 text-2xl font-semibold text-gray-900">{ready ? pendingCount : "-"}</p>
-        </div>
-        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">검토 중</p>
-          <p className="mt-2 text-2xl font-semibold text-blue-600">{ready ? reviewingCount : "-"}</p>
-        </div>
-        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-xs text-gray-500">승인 완료</p>
-          <p className="mt-2 text-2xl font-semibold text-green-600">{ready ? approvedCount : "-"}</p>
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function ManagerApproval({
-  currentUser,
-  managers,
-  onRefresh,
+  currentUser, managers, onRefresh, overview, filter, onFilter,
 }: {
   currentUser: FirebaseUser;
   managers: Manager[];
   onRefresh: () => Promise<void>;
+  overview: boolean;
+  filter: ManagerFilter;
+  onFilter: (filter: ManagerFilter) => void;
 }) {
+  const [requestedManager, setRequestedManager] = useState<Manager | null>(null);
   const CHECKED_STATUS: ChecklistStatus = "확인 완료";
   const UNCHECKED_STATUS: ChecklistStatus = "미확인";
   const [selectedManagerId, setSelectedManagerId] = useState("");
@@ -331,7 +275,7 @@ function ManagerApproval({
     [currentUser, documentAccessReason],
   );
   const getManagerKey = useCallback((manager: Manager) => manager.id, []);
-  const documentPreviews = useManagerDocumentPreviews({
+  const {previews: documentPreviews, clearPreviews} = useManagerDocumentPreviews({
     selectedManager,
     documentKeys,
     getManagerKey,
@@ -374,32 +318,12 @@ function ManagerApproval({
   const hasDocumentSummary = Boolean(selectedManager?.documentSummary.trim());
   const checkedCount = selectedDocuments
     .filter((documentInfo) => docStatus[documentInfo.key] === CHECKED_STATUS).length;
-  const totalManagers = managers.length;
-  const summaryReadyCount = useMemo(
-    () => managers.filter((manager) => Boolean(manager.documentSummary.trim())).length,
-    [managers],
-  );
-  const fullyUploadedCount = useMemo(
-    () => managers.filter((manager) => getUploadedDocumentCount(manager) === REQUIRED_DOCUMENT_COUNT).length,
-    [managers],
-  );
-  const reviewNoteCount = useMemo(
-    () => managers.filter((manager) => Boolean(manager.reviewNote.trim())).length,
-    [managers],
-  );
-  const selectedManagerUploadedCount = selectedManager ? getUploadedDocumentCount(selectedManager) : 0;
+  const selectedManagerUploadedCount = selectedManager ? documentCount(selectedManager) : 0;
   const selectedManagerMissingCount = Math.max(0, REQUIRED_DOCUMENT_COUNT - selectedManagerUploadedCount);
 
-  function openManagerReview(manager: Manager) {
-    if (isSubmitting) {
-      return;
-    }
-
-    const accessReason = window.prompt("민감 서류 원문 조회 사유를 10자 이상 입력해 주세요.")?.trim() || "";
-    if (accessReason.length < 10) {
-      window.alert("원문 조회 사유를 10자 이상 입력해야 심사를 열 수 있습니다.");
-      return;
-    }
+  function openManagerReview(manager: Manager, accessReason: string) {
+    if (isSubmitting || accessReason.length < 10 || accessReason.length > 500) return;
+    setRequestedManager(null);
     setDocumentAccessReason(accessReason);
     setSelectedManagerId(manager.id);
     setActiveDoc(
@@ -412,6 +336,7 @@ function ManagerApproval({
   }
 
   function resetModalState() {
+    clearPreviews();
     setSelectedManagerId("");
     setActiveDoc("license");
     setDocStatus(INITIAL_DOC_STATUS);
@@ -497,49 +422,22 @@ function ManagerApproval({
   }
 
   return (
-    <div className="space-y-4">
-      <header>
-        <h1 className="text-base font-semibold text-gray-900">매니저 서류 확인</h1>
-        <p className="mt-1 text-xs text-gray-500">
-          제출된 서류 요약과 서버가 만든 보호 미리보기를 확인하고 승인 또는 반려를 진행합니다.
-        </p>
-      </header>
-
-      <div className="grid gap-3 lg:grid-cols-4">
-        <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-gray-400">전체 대상</p>
-          <p className="mt-2 text-2xl font-semibold text-gray-900">{totalManagers}</p>
-          <p className="mt-1 text-xs text-gray-500">현재 심사 목록에 있는 매니저 수</p>
-        </div>
-        <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-gray-400">요약 제출</p>
-          <p className="mt-2 text-2xl font-semibold text-gray-900">{summaryReadyCount}</p>
-          <p className="mt-1 text-xs text-gray-500">서류 요약까지 입력을 마친 계정</p>
-        </div>
-        <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-gray-400">자격 증빙 완료</p>
-          <p className="mt-2 text-2xl font-semibold text-blue-700">{fullyUploadedCount}</p>
-          <p className="mt-1 text-xs text-gray-500">현재 자격에 맞는 증빙 1건 업로드 완료</p>
-        </div>
-        <div className="rounded-2xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-gray-400">검토 메모 있음</p>
-          <p className="mt-2 text-2xl font-semibold text-amber-600">{reviewNoteCount}</p>
-          <p className="mt-1 text-xs text-gray-500">보완 이력이나 운영 메모가 남아 있는 계정</p>
-        </div>
-      </div>
-
+    <div>
       <ManagerApprovalList
         managers={managers}
-        statusBadgeClass={statusBadgeClass}
-        totalDocumentCount={REQUIRED_DOCUMENT_COUNT}
-        onOpenManagerReview={openManagerReview}
-        getUploadedDocumentCount={getUploadedDocumentCount}
+        filter={filter}
+        onFilter={onFilter}
+        overview={overview}
+        onOpenManagerReview={setRequestedManager}
         getUploadedDocumentLabels={getUploadedDocumentLabels}
-        summarizeManagerText={summarizeManagerText}
-        maskEmail={retainServerMask}
-        maskPhone={retainServerMask}
       />
-
+      {requestedManager && (
+        <AccessReasonDialog
+          name={requestedManager.name}
+          onClose={() => setRequestedManager(null)}
+          onContinue={(reason) => openManagerReview(requestedManager, reason)}
+        />
+      )}
       {selectedManager && (
         <ManagerReviewModal
           selectedManager={selectedManager}
@@ -574,6 +472,9 @@ function ManagerApproval({
 
 function App() {
   const [currentMenu, setCurrentMenu] = useState<MenuKey>("dashboard");
+  const [filter, setFilter] = useState(initialFilter);
+  const [refreshedAt, setRefreshedAt] = useState("");
+  const [isSigningIn, setIsSigningIn] = useState(false);
   const [currentAdminUser, setCurrentAdminUser] = useState<FirebaseUser | null>(null);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -603,6 +504,8 @@ function App() {
     setManagerSnapshot([]);
     setManagerLoadError("");
     setManagerLoadState("idle");
+    setFilter(initialFilter);
+    setRefreshedAt("");
     setCurrentMenu("dashboard");
   }, []);
 
@@ -706,6 +609,7 @@ function App() {
       const items = await fetchAdminManagerReviews(currentAdminUser);
       if (requestId !== managerLoadRequestRef.current || auth.currentUser?.uid !== currentAdminUser.uid) return;
       setManagerSnapshot(items.map(toManager));
+      setRefreshedAt(new Date().toLocaleTimeString("ko-KR", {hour:"2-digit", minute:"2-digit", second:"2-digit"}));
       setManagerLoadError("");
       setManagerLoadState("ready");
     } catch (error) {
@@ -731,6 +635,8 @@ function App() {
 
   async function handleLogin(event: React.FormEvent) {
     event.preventDefault();
+    if (isSigningIn) return;
+    setIsSigningIn(true);
     setAuthError("");
 
     try {
@@ -757,6 +663,8 @@ function App() {
       }
       console.error("Admin login failed:", error);
       setAuthError("이메일 또는 비밀번호가 올바르지 않습니다.");
+    } finally {
+      setIsSigningIn(false);
     }
   }
 
@@ -842,6 +750,7 @@ function App() {
     return (
       <AdminAuthScreen
         isCheckingSession={isCheckingSession}
+        isSigningIn={isSigningIn}
         email={email}
         password={password}
         authError={authError}
@@ -879,18 +788,28 @@ function App() {
       currentMenu={currentMenu}
       managerLoadError={managerLoadError}
       managerLoadState={managerLoadState}
+      refreshedAt={refreshedAt}
       onRetryManagers={() => { void loadManagerReviews(); }}
       onMenuChange={setCurrentMenu}
       onLogout={() => {
         void handleLogout();
       }}
     >
-      {currentMenu === "dashboard" && <Dashboard managers={managerSnapshot} ready={managerLoadState === "ready"} />}
-      {currentMenu === "approval" && canReviewManagers && managerLoadState === "ready" && (
-        currentAdminUser && <ManagerApproval
+      {(currentMenu === "dashboard" || currentMenu === "approval") && canReviewManagers
+        && managerLoadState === "ready" && currentAdminUser && (
+        <ManagerApproval
           currentUser={currentAdminUser}
           managers={managerSnapshot}
           onRefresh={loadManagerReviews}
+          overview={currentMenu === "dashboard"}
+          filter={filter}
+          onFilter={(value) => {
+            setFilter(value);
+            if (currentMenu === "dashboard") {
+              setCurrentMenu("approval");
+              window.scrollTo(0, 0);
+            }
+          }}
         />
       )}
       {currentMenu === "appointmentSearch" && canViewHospitalGuides && (
