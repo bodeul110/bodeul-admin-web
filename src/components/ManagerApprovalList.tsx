@@ -1,122 +1,179 @@
+import type { ReactNode } from "react";
+import {awaitingReview, initialFilter, managerQueue, managerLabels, pageOf,
+  type ManagerFilter, type ManagerStatus} from "../managerQueue";
+import {Icon} from "./Icon";
+
 type ManagerListItem = {
   id: string;
   name: string;
   email: string;
   phone: string;
   date: string;
-  status: string;
+  joinedAt: number;
+  status: ManagerStatus;
   documentSummary: string;
   reviewNote: string;
-  documentFiles: Record<string, { fullPath: string } | undefined>;
+  documentFiles: Record<string, {fullPath: string} | undefined>;
 };
 
-type ManagerApprovalListProps<TManager extends ManagerListItem> = {
-  managers: TManager[];
-  statusBadgeClass: Record<string, string>;
-  totalDocumentCount: number;
-  onOpenManagerReview: (manager: TManager) => void;
-  getUploadedDocumentCount: (manager: TManager) => number;
-  getUploadedDocumentLabels: (manager: TManager) => string[];
-  summarizeManagerText: (value: string, maxLength?: number) => string;
-  maskEmail: (email: string) => string;
-  maskPhone: (phone: string) => string;
+type Props<T extends ManagerListItem> = {
+  managers: T[];
+  overview: boolean;
+  filter: ManagerFilter;
+  onFilter: (filter: ManagerFilter) => void;
+  onOpenManagerReview: (manager: T) => void;
+  getUploadedDocumentLabels: (manager: T) => string[];
 };
 
-export function ManagerApprovalList<TManager extends ManagerListItem>({
-  managers,
-  statusBadgeClass,
-  totalDocumentCount,
-  onOpenManagerReview,
-  getUploadedDocumentCount,
-  getUploadedDocumentLabels,
-  summarizeManagerText,
-  maskEmail,
-  maskPhone,
-}: ManagerApprovalListProps<TManager>) {
-  return (
-    <div className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-      <table className="min-w-full divide-y divide-gray-200 text-sm">
-        <thead className="bg-gray-50 text-xs font-semibold text-gray-600">
-          <tr>
-            <th className="px-4 py-3 text-left">매니저</th>
-            <th className="px-4 py-3 text-left">연락처</th>
-            <th className="px-4 py-3 text-left">서류 요약</th>
-            <th className="px-4 py-3 text-left">원본 파일</th>
-            <th className="px-4 py-3 text-left">상태</th>
-            <th className="px-4 py-3 text-left">관리</th>
-          </tr>
-        </thead>
-        <tbody className="divide-y divide-gray-100">
-          {managers.map((manager) => {
-            const uploadedDocumentCount = getUploadedDocumentCount(manager);
-            const uploadedDocumentLabels = getUploadedDocumentLabels(manager);
-            const missingDocumentCount = totalDocumentCount - uploadedDocumentCount;
-            const summarySnippet = summarizeManagerText(manager.documentSummary, 84);
+const statuses = Object.keys(managerLabels) as ManagerStatus[];
+const statusIcons = {
+  대기: "clock-3", 검토중: "clipboard-list", 승인됨: "circle-check-big", 반려: "circle-x",
+} as const;
+const statusBadgeClass = {
+  대기: "bg-amber-50 text-amber-900", 검토중: "bg-blue-50 text-blue-800",
+  승인됨: "bg-emerald-50 text-emerald-800", 반려: "bg-rose-50 text-rose-800",
+};
 
-            return (
-              <tr key={manager.id} className="align-top hover:bg-gray-50">
-                <td className="px-4 py-3">
-                  <p className="font-semibold text-gray-900">{manager.name}</p>
-                  <p className="mt-1 text-xs text-gray-500">가입일 {manager.date || "-"}</p>
-                </td>
-                <td className="px-4 py-3 text-gray-600">
-                  <p>{maskEmail(manager.email)}</p>
-                  <p className="mt-1 text-xs text-gray-500">{maskPhone(manager.phone)}</p>
-                </td>
-                <td className="px-4 py-3 text-gray-600">
-                  {summarySnippet ? (
-                    <>
-                      <p className="leading-5 text-gray-700">{summarySnippet}</p>
-                      {manager.reviewNote && (
-                        <p className="mt-2 text-xs text-amber-700">최근 보완 메모 있음</p>
-                      )}
-                    </>
-                  ) : (
-                    <span className="inline-flex rounded-full bg-amber-100 px-2 py-1 text-xs font-medium text-amber-700">
-                      요약 미제출
-                    </span>
-                  )}
-                </td>
-                <td className="px-4 py-3 text-gray-600">
-                  <span className={`inline-flex rounded-full px-2 py-1 text-xs font-medium ${
-                    missingDocumentCount === 0
-                      ? "bg-green-100 text-green-700"
-                      : "bg-amber-100 text-amber-700"
-                  }`}>
-                    원본 {uploadedDocumentCount}/{totalDocumentCount}
-                  </span>
-                  <p className="mt-2 text-xs leading-5 text-gray-500">
-                    {uploadedDocumentLabels.length
-                      ? uploadedDocumentLabels.join(", ")
-                      : "아직 업로드한 원본 파일이 없습니다."}
-                  </p>
-                </td>
-                <td className="px-4 py-3">
-                  <span className={`rounded-full px-2 py-1 text-xs font-medium ${statusBadgeClass[manager.status]}`}>
-                    {manager.status}
-                  </span>
-                </td>
-                <td className="px-4 py-3">
-                  <button
-                    type="button"
-                    onClick={() => onOpenManagerReview(manager)}
-                    className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-gray-100"
-                  >
-                    상세 보기
-                  </button>
-                </td>
-              </tr>
-            );
-          })}
-          {!managers.length && (
-            <tr>
-              <td colSpan={6} className="px-4 py-10 text-center text-sm text-gray-500">
-                검토할 매니저가 없습니다.
-              </td>
-            </tr>
-          )}
-        </tbody>
+function Empty({children}: {children: ReactNode}) {
+  return <div className="flex flex-col items-center gap-3 border-y border-gray-200 py-14 text-center text-gray-600">
+    <Icon name="clipboard-list" size={26} className="text-gray-400" />{children}
+  </div>;
+}
+
+export function ManagerApprovalList<T extends ManagerListItem>({
+  managers, overview, filter, onFilter, onOpenManagerReview, getUploadedDocumentLabels,
+}: Props<T>) {
+  const {items, statuses: counts, documents} = managerQueue(managers, overview ? initialFilter : filter);
+  const results = overview ? items.filter(awaitingReview) : items;
+  const page = pageOf(results, overview ? 1 : filter.page, overview ? 5 : 10);
+  function change(values: Partial<ManagerFilter>) {
+    onFilter({...filter, page: 1, ...values});
+    if (values.page) window.scrollTo(0, 0);
+  }
+  return <div className="space-y-5">
+    {overview ? <>
+      <section aria-labelledby="manager-summary">
+        <div className="mb-3 flex items-baseline gap-2">
+          <h2 className="text-base font-semibold" id="manager-summary">매니저 심사 현황</h2>
+          <span className="text-sm text-gray-600">전체 {managers.length}명</span>
+        </div>
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {statuses.map(status => (
+            <button type="button" key={status} onClick={() => onFilter({...initialFilter, status})}
+              className="group rounded-lg border border-gray-200 bg-white p-4 text-left transition hover:border-blue-400 sm:p-5">
+              <span className="flex items-center gap-2 font-medium text-gray-700">
+                <span className={`grid size-8 place-items-center rounded-md ${statusBadgeClass[status]}`}>
+                  <Icon name={statusIcons[status]} />
+                </span>
+                {managerLabels[status]}
+              </span>
+              <span className="mt-3 flex items-center justify-between">
+                <span className="text-2xl font-bold tabular-nums">{counts[status]}<span className="ml-1 text-sm font-medium text-gray-500">명</span></span>
+                <Icon name="chevron-right" className="text-gray-400 group-hover:text-blue-700" />
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+      <div className="flex items-center justify-between gap-2 pt-3">
+        <h2 className="text-base font-semibold">대기·검토 중 <span className="ml-1 text-blue-700">{results.length}명</span>
+          {page.pages > 1 && <span className="ml-2 hidden text-xs font-normal text-gray-600 sm:inline">상위 {page.items.length}명 표시</span>}
+        </h2>
+        <button type="button" className="inline-flex shrink-0 items-center gap-1 py-2 font-semibold text-blue-700 hover:underline"
+          onClick={() => onFilter(initialFilter)}>전체 목록<Icon name="arrow-right" size={16} /></button>
+      </div>
+    </> : <>
+      <div className="grid grid-cols-5 border-b border-gray-200 sm:flex sm:gap-x-6" role="group" aria-label="심사 상태">
+        {(["전체", ...statuses] as const).map(status => (
+          <button type="button" key={status} onClick={() => change({status})} aria-pressed={filter.status === status}
+            className="flex min-h-11 flex-col items-center justify-center gap-1 border-b-2 border-transparent pb-2 text-xs font-medium text-gray-600 hover:text-blue-700 aria-pressed:border-blue-600 aria-pressed:font-semibold aria-pressed:text-blue-700 sm:flex-row sm:gap-1.5 sm:pb-0 sm:text-sm">
+            {status === "전체" ? status : managerLabels[status]}
+            <span className="text-xs tabular-nums">{counts[status]}</span>
+          </button>
+        ))}
+      </div>
+      <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_40px] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto_40px]">
+        <div className="relative col-span-full min-w-0 sm:col-span-1">
+          <Icon name="search" className="absolute top-3 left-3 text-gray-500" size={16} />
+          <input type="text" aria-label="매니저 이름 또는 연락처 검색" autoComplete="off" value={filter.query}
+            onChange={(e) => change({query: e.target.value})} maxLength={100}
+            className="admin-field w-full px-10" placeholder="이름, 이메일 또는 전화번호" />
+          {filter.query && <button type="button" title="검색어 지우기" aria-label="검색어 지우기"
+            className="icon-button absolute top-0 right-0" onClick={() => change({query: ""})}><Icon name="x" size={16} /></button>}
+        </div>
+        <select aria-label="서류 상태" className="admin-field min-w-0 px-1 text-sm sm:px-2" value={filter.documents}
+          onChange={(e) => change({documents: e.target.value as ManagerFilter["documents"]})}>
+          <option value="전체">서류 전체 ({documents.전체})</option>
+          <option value="요약">요약 제출 ({documents.요약})</option>
+          <option value="증빙">증빙 제출 ({documents.증빙})</option>
+          <option value="미제출">증빙 미제출 ({documents.미제출})</option>
+          <option value="메모">검토 메모 ({documents.메모})</option>
+        </select>
+        <select aria-label="목록 정렬" className="admin-field min-w-0 px-1 text-sm sm:px-2" value={filter.sort}
+          onChange={(e) => change({sort: e.target.value as ManagerFilter["sort"]})}>
+          <option value="심사">심사 우선순</option>
+          <option value="최신">최근 가입순</option>
+          <option value="과거">오래된 가입순</option>
+          <option value="이름">이름순</option>
+        </select>
+        <button type="button" title="필터 초기화" aria-label="필터 초기화" className="icon-button border border-gray-200 bg-white"
+          onClick={() => onFilter(initialFilter)}><Icon name="rotate-ccw" size={16} /></button>
+      </div>
+      <p role="status" className="text-sm text-gray-600">검색 결과 <strong className="text-gray-900">{results.length}명</strong></p>
+    </>}
+    {page.items.length === 0 ? (
+      <Empty>{overview ? "대기 중이거나 검토 중인 매니저가 없습니다." :
+        !managers.length ? "등록된 매니저가 없습니다." : <>
+          <p>조건에 맞는 매니저가 없습니다.</p>
+          <button type="button" className="font-medium text-blue-700 underline" onClick={() => onFilter(initialFilter)}>전체 목록 보기</button>
+        </>}</Empty>
+    ) : (
+      <table className="review-list w-full table-fixed border-separate border-spacing-0 text-left text-sm" aria-label={overview ? "대기 및 검토 중인 매니저" : "매니저 심사 목록"}>
+        <thead><tr>
+          <th scope="col" className="w-[25%]">매니저</th><th scope="col">제출 정보</th>
+          <th scope="col" className="w-[18%]">자격 증빙</th><th scope="col" className="w-28">상태</th>
+          <th scope="col" className="w-28"><span className="sr-only">관리</span></th>
+        </tr></thead>
+        <tbody>{page.items.map(manager => {
+          const docs = getUploadedDocumentLabels(manager);
+          return <tr key={manager.id}>
+            <td>
+              <p className="font-semibold">{manager.name || "이름 미등록"}</p>
+              <p className="mt-1 text-xs text-gray-600">{manager.email || "-"}</p>
+              <p className="mt-0.5 text-xs text-gray-600">{manager.phone || "-"}</p>
+            </td>
+            <td>
+              <p className="line-clamp-2 text-gray-700">{manager.documentSummary.trim() || "요약 미제출"}</p>
+              <p className="mt-1 text-xs text-gray-600">가입일 {manager.date || "-"}
+                {manager.reviewNote.trim() && <span className="ml-2 text-amber-800">검토 메모 있음</span>}
+              </p>
+            </td>
+            <td className="text-gray-700">
+              {docs.length ? <span className="flex items-start gap-1.5">
+                <Icon name="file-check-2" size={16} className="mt-0.5 text-emerald-700" />{docs.join(", ")}
+              </span> : <span className="text-amber-800">증빙 미제출</span>}
+            </td>
+            <td><span className={`inline-flex whitespace-nowrap rounded-md px-2 py-1 text-xs font-semibold ${statusBadgeClass[manager.status]}`}>
+              {managerLabels[manager.status]}
+            </span></td>
+            <td className="text-right">
+              <button type="button" onClick={() => onOpenManagerReview(manager)}
+                aria-label={`${manager.name} 상세 보기`} className="inline-flex min-h-10 items-center justify-center gap-1 whitespace-nowrap font-semibold text-blue-700 hover:underline">
+                상세 보기<Icon name="chevron-right" size={15} />
+              </button>
+            </td>
+          </tr>;
+        })}</tbody>
       </table>
-    </div>
-  );
+    )}
+    {!overview && page.pages > 1 && (
+      <nav className="flex items-center justify-center gap-4" aria-label="심사 목록 페이지">
+        <button type="button" className="icon-button border border-gray-200 bg-white" disabled={page.page === 1}
+          title="이전 페이지" aria-label="이전 페이지" onClick={() => change({page: page.page - 1})}><Icon name="chevron-left" /></button>
+        <span className="tabular-nums" aria-live="polite">{page.page} / {page.pages}</span>
+        <button type="button" className="icon-button border border-gray-200 bg-white" disabled={page.page === page.pages}
+          title="다음 페이지" aria-label="다음 페이지" onClick={() => change({page: page.page + 1})}><Icon name="chevron-right" /></button>
+      </nav>
+    )}
+  </div>;
 }

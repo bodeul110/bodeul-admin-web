@@ -1,4 +1,5 @@
-import {useCallback, useMemo, useState} from "react";
+import {useEffect, useState} from "react";
+import {Icon} from "./Icon";
 import type {User as FirebaseUser} from "firebase/auth";
 
 import {
@@ -14,7 +15,7 @@ type HospitalGuideApiPanelProps = {
   readonly apiBaseUrl: string;
 };
 
-type LoadStatus = "idle" | "loading" | "ready" | "error";
+const GUIDE_LIMIT = 50;
 
 export function HospitalGuideApiPanel({
   currentUser,
@@ -22,170 +23,84 @@ export function HospitalGuideApiPanel({
   apiBaseUrl,
 }: HospitalGuideApiPanelProps) {
   const [items, setItems] = useState<readonly HospitalGuideItem[]>([]);
-  const [status, setStatus] = useState<LoadStatus>("idle");
-  const [message, setMessage] = useState("");
-  const isApiMode = dataBackend === "api";
-  const canLoad = Boolean(isApiMode && currentUser);
-  const statusLabel = useMemo(() => {
-    if (!isApiMode) {
-      return "Firebase 모드";
-    }
-    return apiBaseUrl ? "외부 API 모드" : "Next.js 동일 출처";
-  }, [apiBaseUrl, isApiMode]);
+  const [query, setQuery] = useState("");
+  const [revision, setRevision] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
 
-  const loadHospitalGuides = useCallback(async () => {
-    if (!isApiMode) {
-      setItems([]);
-      setStatus("idle");
-      setMessage("현재는 Firebase rollback 모드입니다. Next.js 검증은 API 모드에서 실행합니다.");
-      return;
-    }
+  useEffect(() => {
+    if (!currentUser || dataBackend !== "api") return;
+    let active = true;
+    void fetchAdminHospitalGuides(currentUser, {baseUrl: apiBaseUrl, limit: GUIDE_LIMIT})
+      .then((payload) => { if (active) setItems(payload.items); })
+      .catch((failure: unknown) => {
+        if (!active) return;
+        setItems([]);
+        setError(failure instanceof BodeulApiError ? failure.message : "병원 가이드를 불러오지 못했습니다.");
+      })
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [apiBaseUrl, currentUser, dataBackend, revision]);
 
-    if (!currentUser) {
-      setItems([]);
-      setStatus("idle");
-      setMessage("관리자 세션을 확인한 뒤 API를 조회합니다.");
-      return;
-    }
-
-    setStatus("loading");
-    setMessage("");
-
-    try {
-      const payload = await fetchAdminHospitalGuides(currentUser, {baseUrl: apiBaseUrl, limit: 50});
-      setItems(payload.items);
-      setStatus("ready");
-      setMessage(`PostgreSQL 병원 가이드 ${payload.items.length}건을 조회했습니다.`);
-    } catch (error) {
-      setItems([]);
-      setStatus("error");
-      setMessage(resolveApiErrorMessage(error));
-    }
-  }, [apiBaseUrl, currentUser, isApiMode]);
-  const visibleMessage = message || resolveDefaultMessage(isApiMode, apiBaseUrl, currentUser);
-
+  if (!currentUser || dataBackend !== "api") {
+    return <p role="status">현재 환경에서는 병원 가이드를 조회할 수 없습니다.</p>;
+  }
+  const keyword = query.trim().toLowerCase();
+  const filtered = items.filter((item) =>
+    `${item.hospitalName} ${item.departmentName}`.toLowerCase().includes(keyword));
   return (
     <div className="space-y-4">
-      <header className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-        <div>
-          <h1 className="text-base font-semibold text-gray-900">병원 가이드 API 검증</h1>
-          <p className="mt-1 text-xs text-gray-500">
-            관리자 웹이 Firebase ID token으로 Next.js 서버의 PostgreSQL read API를 호출하는지 확인합니다.
-          </p>
+      <div className="flex items-center gap-2">
+        <div className="relative min-w-0 max-w-md flex-1">
+          <Icon name="search" className="absolute top-3 left-3 text-gray-500" size={16} />
+          <input type="search" aria-label="병원명 또는 진료과 검색" autoComplete="off"
+            className="admin-field block w-full pl-9" placeholder="병원명 또는 진료과 검색"
+            value={query} onChange={(event) => setQuery(event.target.value)} />
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            void loadHospitalGuides();
-          }}
-          disabled={!canLoad || status === "loading"}
-          className="rounded-md border border-gray-300 bg-white px-3 py-2 text-xs font-medium text-gray-700 shadow-sm transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {status === "loading" ? "조회 중" : "조회"}
+        <button type="button" aria-label="병원 가이드 새로고침" title="병원 가이드 새로고침"
+          disabled={loading} className="icon-button border border-gray-200 bg-white"
+          onClick={() => { setError(""); setLoading(true); setRevision(revision + 1); }}>
+          <Icon name="refresh-cw" size={16} className={loading ? "motion-safe:animate-spin" : ""} />
         </button>
-      </header>
-
-      <div className="grid gap-3 md:grid-cols-3">
-        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-gray-400">Backend</p>
-          <p className="mt-2 text-sm font-semibold text-gray-900">{statusLabel}</p>
-          <p className="mt-1 text-xs text-gray-500">Next.js 기본값은 동일 출처 API</p>
-        </div>
-        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-gray-400">API Base URL</p>
-          <p className="mt-2 break-all text-sm font-semibold text-gray-900">{apiBaseUrl || "현재 Vercel origin"}</p>
-          <p className="mt-1 text-xs text-gray-500">외부 URL이 없으면 동일 출처 사용</p>
-        </div>
-        <div className="rounded-xl border border-gray-200 bg-white p-4 shadow-sm">
-          <p className="text-[11px] font-medium uppercase tracking-[0.18em] text-gray-400">Result</p>
-          <p className="mt-2 text-sm font-semibold text-gray-900">{items.length}건</p>
-          <p className="mt-1 text-xs text-gray-500">`/admin/hospital-guides?limit=50` 응답</p>
-        </div>
       </div>
-
-      {visibleMessage && (
-        <div className={`rounded-md border px-3 py-2 text-xs ${
-          status === "error"
-            ? "border-red-200 bg-red-50 text-red-700"
-            : "border-blue-200 bg-blue-50 text-blue-700"
-        }`}
-        >
-          {visibleMessage}
-        </div>
-      )}
-
-      <section className="overflow-hidden rounded-xl border border-gray-200 bg-white shadow-sm">
-        <div className="border-b border-gray-200 px-4 py-3">
-          <h2 className="text-sm font-semibold text-gray-900">PostgreSQL 병원 가이드 조회 결과</h2>
-          <p className="mt-1 text-xs text-gray-500">
-            Firestore 화면 전환 전에 응답 수, 병원/진료과 이름, 단계 수, 갱신 시각만 먼저 비교합니다.
+      {loading ? <p role="status">가이드를 불러오는 중입니다.</p> :
+        error ? <p role="alert" className="text-red-700">{error}</p> : <>
+          <p role="status" className="text-gray-600">
+            조회한 {items.length}건 중 <strong className="text-gray-900">{filtered.length}건</strong> · 최대 {GUIDE_LIMIT}건 기준
           </p>
-        </div>
-        {status === "loading" && (
-          <p className="px-4 py-6 text-sm text-gray-500">병원 가이드를 불러오는 중입니다.</p>
-        )}
-        {status !== "loading" && items.length === 0 && (
-          <p className="px-4 py-6 text-sm text-gray-500">
-            표시할 병원 가이드가 없습니다.
-          </p>
-        )}
-        {items.length > 0 && (
-          <div className="divide-y divide-gray-100">
-            {items.map((item) => (
-              <article key={item.id} className="grid gap-3 px-4 py-4 lg:grid-cols-[1.2fr_0.8fr_1fr]">
-                <div>
-                  <p className="text-sm font-semibold text-gray-900">{item.hospitalName}</p>
-                  <p className="mt-1 text-xs text-gray-500">{item.departmentName}</p>
+          {!filtered.length && <p className="border-y border-gray-200 py-12 text-center text-gray-600">
+            {items.length ? "조건에 맞는 병원 가이드가 없습니다." : "등록된 병원 가이드가 없습니다."}
+          </p>}
+          {filtered.length > 0 && <div className="divide-y divide-gray-200 rounded-lg border border-gray-200 bg-white">
+            {filtered.map(item => (
+              <details key={item.id} className="group">
+                <summary className="flex list-none items-center gap-3 px-4 py-4 hover:bg-gray-50">
+                  <Icon name="chevron-right" className="text-gray-500 group-open:rotate-90" />
+                  <div className="grid min-w-0 flex-1 gap-1 sm:grid-cols-2">
+                    <span className="font-semibold">{item.hospitalName}</span>
+                    <span className="text-gray-600">{item.departmentName}</span>
+                  </div>
+                  <span className="shrink-0 text-blue-700">{item.steps.length}단계</span>
+                  <span className="hidden text-xs text-gray-600 lg:inline">갱신 {formatApiDateTime(item.updatedAt)}</span>
+                </summary>
+                <div className="bg-gray-50 px-6 py-4">
+                  {item.steps.length ? <ol className="ml-5 list-decimal space-y-2 marker:text-gray-500">
+                    {item.steps.map((step, index) => <li key={index}>{readStepTitle(step) || "제목 없음"}</li>)}
+                  </ol> : <p>등록된 단계가 없습니다.</p>}
+                  <p className="mt-4 text-xs text-gray-600">
+                    <span className="mr-3 lg:hidden">갱신 {formatApiDateTime(item.updatedAt)}</span>가이드 ID: {item.id}
+                  </p>
                 </div>
-                <div>
-                  <p className="text-xs font-medium text-gray-500">단계</p>
-                  <p className="mt-1 text-sm text-gray-900">{item.steps.length}개</p>
-                  {item.steps.length > 0 && (
-                    <p className="mt-1 text-xs text-gray-500">{summarizeSteps(item.steps)}</p>
-                  )}
-                </div>
-                <div>
-                  <p className="text-xs font-medium text-gray-500">갱신 시각</p>
-                  <p className="mt-1 text-sm text-gray-900">{formatApiDateTime(item.updatedAt)}</p>
-                  <p className="mt-1 break-all text-[11px] text-gray-400">{item.id}</p>
-                </div>
-              </article>
+              </details>
             ))}
-          </div>
-        )}
-      </section>
+          </div>}
+        </>}
+      <details className="text-xs text-gray-600">
+        <summary className="w-fit py-2">조회 환경</summary>
+        <p>{apiBaseUrl ? `외부 API · ${apiBaseUrl}` : "Next.js 동일 출처"} · PostgreSQL</p>
+      </details>
     </div>
   );
-}
-
-function resolveDefaultMessage(isApiMode: boolean, apiBaseUrl: string, currentUser: FirebaseUser | null): string {
-  if (!isApiMode) {
-    return "현재는 Firebase rollback 모드입니다. Next.js 검증은 API 모드에서 실행합니다.";
-  }
-
-  if (!currentUser) {
-    return "관리자 세션을 확인한 뒤 API를 조회합니다.";
-  }
-
-  return apiBaseUrl
-    ? "조회 버튼을 눌러 외부 API 병원 가이드 응답을 확인합니다."
-    : "조회 버튼을 눌러 Next.js 동일 출처 병원 가이드 응답을 확인합니다.";
-}
-
-function resolveApiErrorMessage(error: unknown): string {
-  if (error instanceof BodeulApiError) {
-    const statusText = error.statusCode ? `HTTP ${error.statusCode}` : "설정 오류";
-    return `${statusText}: ${error.message}`;
-  }
-
-  return "병원 가이드 API 조회 중 알 수 없는 오류가 발생했습니다.";
-}
-
-function summarizeSteps(steps: readonly unknown[]): string {
-  return steps
-    .slice(0, 3)
-    .map((step, index) => readStepTitle(step) || `단계 ${index + 1}`)
-    .join(" · ");
 }
 
 function readStepTitle(step: unknown): string {

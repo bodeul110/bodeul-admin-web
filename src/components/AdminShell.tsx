@@ -1,7 +1,15 @@
-import type { ReactNode } from "react";
+import type {ReactNode} from "react";
 import {AdminEnvironmentBanner} from "./AdminEnvironmentBanner";
+import {Icon} from "./Icon";
 
-type MenuKey = "dashboard" | "approval" | "appointmentSearch" | "hospitalGuides" | "security";
+const tabs = {
+  dashboard: ["대시보드", "홈", "layout-dashboard"],
+  approval: ["매니저 승인", "심사", "users-round"],
+  appointmentSearch: ["예약 검색", "예약", "calendar-search"],
+  hospitalGuides: ["병원 가이드", "병원", "hospital"],
+  security: ["권한과 감사", "권한", "shield-check"],
+} as const;
+export type MenuKey = keyof typeof tabs;
 export type ManagerListLoadState = "idle" | "loading" | "ready" | "error";
 
 type AdminShellProps = {
@@ -13,6 +21,7 @@ type AdminShellProps = {
   currentMenu: MenuKey;
   managerLoadError: string;
   managerLoadState: ManagerListLoadState;
+  refreshedAt: string;
   onRetryManagers: () => void;
   onMenuChange: (menu: MenuKey) => void;
   onLogout: () => void;
@@ -20,131 +29,90 @@ type AdminShellProps = {
 };
 
 export function AdminShell({
-  adminName,
-  adminRole,
-  canReviewManagers,
-  canViewHospitalGuides,
-  canManageRoles,
-  currentMenu,
-  managerLoadError,
-  managerLoadState,
-  onRetryManagers,
-  onMenuChange,
-  onLogout,
-  children,
+  adminName, adminRole, canReviewManagers, canViewHospitalGuides, canManageRoles, currentMenu,
+  managerLoadError, managerLoadState, refreshedAt, onRetryManagers, onMenuChange, onLogout, children,
 }: AdminShellProps) {
-  const currentMenuLabel: Record<MenuKey, string> = {
-    dashboard: "대시보드",
-    approval: "매니저 승인",
-    appointmentSearch: "예약 검색",
-    hospitalGuides: "병원 가이드",
-    security: "권한과 감사",
-  };
-  const adminRoleLabel = {
-    SUPER_ADMIN: "최고 관리자",
-    OPERATIONS: "운영 관리자",
-    DEVELOPER: "개발 관리자",
+  const roleLabel = {
+    SUPER_ADMIN: "최고 관리자", OPERATIONS: "운영 관리자", DEVELOPER: "개발 관리자",
   }[adminRole];
+  const allowed = {
+    dashboard: true, approval: canReviewManagers, appointmentSearch: canViewHospitalGuides,
+    hospitalGuides: canViewHospitalGuides, security: canManageRoles,
+  };
+  const showReviews = canReviewManagers && (currentMenu === "dashboard" || currentMenu === "approval");
+  const loading = managerLoadState === "loading" || managerLoadState === "idle";
+
+  function navigate(key: MenuKey) {
+    if (key === currentMenu) return;
+    onMenuChange(key);
+    window.scrollTo(0, 0);
+  }
 
   return (
-    <div className="flex min-h-dvh flex-col bg-gray-50 font-sans text-sm antialiased">
+    <div className="admin-shell min-h-dvh text-sm text-gray-900 antialiased">
       <AdminEnvironmentBanner />
-      <div className="flex flex-1 flex-col md:flex-row">
-        <aside className="w-full shrink-0 bg-slate-900 p-4 text-white shadow-lg md:w-56">
-          <h2 className="mb-4 text-sm font-semibold tracking-tight text-blue-400">
-            bodeul Admin
-          </h2>
-          <p className="text-xs text-slate-300">{adminName}</p>
-          <p className="mb-4 mt-1 text-[11px] text-blue-300">{adminRoleLabel}</p>
-          <nav className="space-y-1 text-xs">
-            <button
-              type="button"
-              onClick={() => onMenuChange("dashboard")}
-              className={`w-full rounded-md px-3 py-2 text-left transition ${
-                currentMenu === "dashboard" ? "bg-blue-600" : "hover:bg-slate-800"
-              }`}
-            >
-              대시보드
-            </button>
-            {canReviewManagers && (
-              <button
-                type="button"
-                onClick={() => onMenuChange("approval")}
-                className={`w-full rounded-md px-3 py-2 text-left transition ${
-                  currentMenu === "approval" ? "bg-blue-600" : "hover:bg-slate-800"
-                }`}
-              >
-                매니저 승인
-              </button>
-            )}
-            {canViewHospitalGuides && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onMenuChange("appointmentSearch")}
-                  className={`w-full rounded-md px-3 py-2 text-left transition ${
-                    currentMenu === "appointmentSearch" ? "bg-blue-600" : "hover:bg-slate-800"
-                  }`}
-                >
-                  예약 검색
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onMenuChange("hospitalGuides")}
-                  className={`w-full rounded-md px-3 py-2 text-left transition ${
-                    currentMenu === "hospitalGuides" ? "bg-blue-600" : "hover:bg-slate-800"
-                  }`}
-                >
-                  병원 가이드
-                </button>
-              </>
-            )}
-            {canManageRoles && (
-              <button
-                type="button"
-                onClick={() => onMenuChange("security")}
-                className={`w-full rounded-md px-3 py-2 text-left transition ${
-                  currentMenu === "security" ? "bg-blue-600" : "hover:bg-slate-800"
-                }`}
-              >
-                권한과 감사
-              </button>
-            )}
+      <div className="admin-frame">
+        <aside className="admin-rail">
+          <div className="flex items-center gap-2">
+            <img src="/bodeul-mark.png" alt="" width={40} height={40} />
+            <span className="text-xl font-bold">보들 <span className="text-sm font-medium text-gray-600">관리자</span></span>
+          </div>
+          <nav aria-label="관리 메뉴" className="admin-nav">
+            {(Object.keys(tabs) as MenuKey[]).filter((key) => allowed[key]).map((key) => {
+              const [label, shortLabel, icon] = tabs[key];
+              return <button type="button" key={key} aria-label={label}
+                aria-current={key === currentMenu ? "page" : undefined} onClick={() => navigate(key)}>
+                <Icon name={icon} size={19} />
+                <span className="hidden sm:inline">{label}</span>
+                <span className="sm:hidden">{shortLabel}</span>
+              </button>;
+            })}
           </nav>
-        </aside>
-
-        <main className="min-w-0 flex-1 p-4 sm:p-6">
-          <header className="mb-4 flex flex-wrap items-center justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-gray-900">
-                {currentMenuLabel[currentMenu]}
-              </h2>
+          <div className="admin-identity">
+            <div className="min-w-0">
+              <p className="truncate font-semibold" title={adminName}>{adminName}</p>
+              <p className="text-xs text-gray-600">{roleLabel}</p>
             </div>
-
-            <button
-              type="button"
-              onClick={onLogout}
-              className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-xs shadow-sm hover:bg-gray-50"
-            >
-              로그아웃
+            <button type="button" className="icon-button" title="로그아웃" aria-label="로그아웃" onClick={onLogout}>
+              <Icon name="log-out" />
             </button>
+          </div>
+        </aside>
+        <main className="admin-content">
+          <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+            <h1 className="text-xl font-bold sm:text-2xl">{tabs[currentMenu][0]}</h1>
+            <div className="flex items-center gap-3">
+              {showReviews && <>
+                {managerLoadState === "ready" && refreshedAt &&
+                  <span className="hidden text-xs tabular-nums text-gray-600 sm:inline">{refreshedAt} 기준</span>}
+                <button type="button" className="icon-button border border-gray-200 bg-white" disabled={loading}
+                  onClick={onRetryManagers} title="심사 목록 새로고침" aria-label="심사 목록 새로고침">
+                  <Icon name="refresh-cw" size={16} className={loading ? "motion-safe:animate-spin" : ""} />
+                </button>
+              </>}
+              {currentMenu === "dashboard" && canViewHospitalGuides && <button type="button"
+                className="primary-action" onClick={() => navigate("appointmentSearch")}>
+                <Icon name="search" size={16} />예약 검색
+              </button>}
+            </div>
           </header>
-
-          {canReviewManagers && (currentMenu === "dashboard" || currentMenu === "approval")
-            && managerLoadState === "error" && (
-            <div role="alert" className="mb-4 flex flex-wrap items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+          {showReviews && managerLoadState === "error" && (
+            <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 p-4 text-red-800">
               <p>{managerLoadError}</p>
-              <button type="button" onClick={onRetryManagers}
-                className="shrink-0 rounded-md border border-red-300 bg-white px-3 py-1.5 font-medium hover:bg-red-50">
-                다시 불러오기
-              </button>
+              <button type="button" onClick={onRetryManagers} className="font-semibold underline">다시 불러오기</button>
             </div>
           )}
-          {canReviewManagers && (currentMenu === "dashboard" || currentMenu === "approval")
-            && (managerLoadState === "idle" || managerLoadState === "loading") && (
-            <p role="status" className="mb-4 text-xs text-gray-600">매니저 심사 목록을 불러오는 중입니다.</p>
+          {showReviews && loading && <p role="status" className="py-4 text-gray-600">심사 목록을 불러오는 중입니다.</p>}
+          {currentMenu === "dashboard" && !canReviewManagers && (
+            <div className="divide-y divide-gray-200 border-y border-gray-200">
+              {(["appointmentSearch", "hospitalGuides", "security"] as const).filter(key => allowed[key]).map(key =>
+                <button type="button" key={key} onClick={() => navigate(key)}
+                  className="flex w-full items-center gap-3 py-5 font-medium hover:text-blue-700">
+                  <Icon name={tabs[key][2]} />{tabs[key][0]}<Icon name="chevron-right" className="ml-auto" />
+                </button>)}
+              {!canViewHospitalGuides && !canManageRoles && <p className="py-5 text-gray-600">현재 역할에 허용된 관리 메뉴가 없습니다.</p>}
+            </div>
           )}
-
           {children}
         </main>
       </div>

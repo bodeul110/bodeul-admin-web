@@ -1,4 +1,5 @@
-import type { FormEvent, ReactNode } from "react";
+import {useState, type FormEvent, type ReactNode} from "react";
+import {Icon} from "./Icon";
 import {AdminEnvironmentBanner} from "./AdminEnvironmentBanner";
 
 function AdminAuthLayout({children}: {children: ReactNode}) {
@@ -12,6 +13,7 @@ function AdminAuthLayout({children}: {children: ReactNode}) {
 
 type AdminAuthScreenProps = {
   isCheckingSession: boolean;
+  isSigningIn: boolean;
   email: string;
   password: string;
   authError: string;
@@ -36,6 +38,7 @@ type AdminAuthScreenProps = {
 
 export function AdminAuthScreen({
   isCheckingSession,
+  isSigningIn,
   email,
   password,
   authError,
@@ -52,9 +55,9 @@ export function AdminAuthScreen({
   if (isCheckingSession) {
     return (
       <AdminAuthLayout>
-        <div className="rounded-lg border border-gray-200 bg-white px-6 py-5 text-center shadow-sm">
+        <div role="status" className="flex items-center gap-3">
+          <Icon name="loader-circle" className="text-blue-700 motion-safe:animate-spin" />
           <p className="text-sm font-semibold text-gray-900">관리자 세션 확인 중</p>
-          <p className="mt-2 text-xs text-gray-500">Firebase 인증 상태를 확인하고 있습니다.</p>
         </div>
       </AdminAuthLayout>
     );
@@ -68,18 +71,15 @@ export function AdminAuthScreen({
     return (
       <AdminAuthLayout>
         <div className="w-full max-w-sm rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-          <h1 className="mb-1 text-base font-semibold text-gray-900">관리자 2차 인증</h1>
-          <p className="mb-4 text-xs leading-5 text-gray-500">
-            등록된 인증 수단으로 로그인을 완료하세요. 인증이 끝나기 전에는 관리자 기능에 접근할 수 없습니다.
-          </p>
+          <h1 className="mb-5 flex items-center gap-2 text-xl font-bold"><Icon name="shield-check" size={24} className="text-blue-700" />관리자 2차 인증</h1>
           <form onSubmit={onVerifyMfa} className="space-y-3">
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-gray-700">인증 수단</label>
-              <select
+              <label htmlFor="mfa-method" className="mb-1.5 block font-medium text-gray-700">인증 수단</label>
+              <select id="mfa-method"
                 value={mfaChallenge.selectedFactorUid}
                 onChange={(event) => onMfaFactorChange(event.target.value)}
                 disabled={mfaChallenge.isBusy}
-                className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="admin-field w-full"
               >
                 {mfaChallenge.factors.map((factor) => (
                   <option key={factor.uid} value={factor.uid}>{factor.label}</option>
@@ -100,31 +100,32 @@ export function AdminAuthScreen({
             <div id="admin-mfa-recaptcha" />
 
             <div>
-              <label className="mb-1.5 block text-xs font-medium text-gray-700">6자리 인증 코드</label>
+              <label htmlFor="mfa-code" className="mb-1.5 block font-medium text-gray-700">6자리 인증 코드</label>
               <input
                 type="text"
+                id="mfa-code"
+                disabled={mfaChallenge.isBusy}
                 inputMode="numeric"
                 autoComplete="one-time-code"
                 value={mfaChallenge.verificationCode}
                 onChange={(event) => onMfaCodeChange(event.target.value.replace(/\D/gu, "").slice(0, 6))}
                 required
                 minLength={6}
-                maxLength={6}
-                className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm tracking-widest focus:outline-none focus:ring-2 focus:ring-blue-600"
+                className="admin-field w-full tabular-nums"
                 placeholder="000000"
               />
             </div>
 
             {(mfaChallenge.message || authError) && (
-              <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
                 {mfaChallenge.message || authError}
               </div>
             )}
 
             <button
               type="submit"
-              disabled={mfaChallenge.isBusy || (isPhone && !mfaChallenge.smsCodeSent)}
-              className="w-full rounded-md bg-blue-600 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-300"
+              disabled={mfaChallenge.isBusy || mfaChallenge.verificationCode.length !== 6 || (isPhone && !mfaChallenge.smsCodeSent)}
+              className="primary-action w-full"
             >
               {mfaChallenge.isBusy ? "인증 확인 중" : "2차 인증 완료"}
             </button>
@@ -145,50 +146,49 @@ export function AdminAuthScreen({
   return (
     <AdminAuthLayout>
       <div className="w-full max-w-sm rounded-lg border border-gray-200 bg-white p-6 shadow-sm">
-        <h1 className="mb-1 text-base font-semibold text-gray-900">관리자 로그인</h1>
-        <p className="mb-4 text-xs text-gray-500">
-          관리자 계정으로 로그인한 뒤 승인 대시보드에 접근하세요.
-        </p>
-
-        <form onSubmit={onSubmit} className="space-y-3">
+        <div className="mb-6 flex items-center gap-2.5">
+          <img src="/bodeul-mark.png" width={44} height={44} alt="" />
+          <h1 className="text-xl font-bold text-gray-900">보들 관리자 로그인</h1>
+        </div>
+        <form onSubmit={onSubmit} className="space-y-4">
           <div>
-            <label className="mb-1.5 block text-xs font-medium text-gray-700">이메일</label>
-            <input
-              type="email"
-              value={email}
+            <label htmlFor="admin-email" className="mb-1.5 block font-medium text-gray-700">이메일</label>
+            <input type="email" id="admin-email" autoComplete="username" value={email}
               onChange={(event) => onEmailChange(event.target.value)}
-              required
-              className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
-              placeholder="admin@bodeul.app"
-            />
+              disabled={isSigningIn} required className="admin-field w-full" />
           </div>
-
-          <div>
-            <label className="mb-1.5 block text-xs font-medium text-gray-700">비밀번호</label>
-            <input
-              type="password"
-              value={password}
-              onChange={(event) => onPasswordChange(event.target.value)}
-              required
-              className="w-full rounded-md border border-gray-300 px-2.5 py-1.5 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
-              placeholder="비밀번호 입력"
-            />
-          </div>
-
+          <PasswordInput value={password} onChange={onPasswordChange} busy={isSigningIn} />
           {authError && (
-            <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-red-800">
               {authError}
             </div>
           )}
-
-          <button
-            type="submit"
-            className="w-full rounded-md bg-blue-600 py-2 text-sm font-semibold text-white transition hover:bg-blue-700"
-          >
-            로그인
+          <button type="submit" disabled={isSigningIn} className="primary-action w-full">
+            {isSigningIn ? "로그인 중" : "로그인"}
           </button>
         </form>
       </div>
     </AdminAuthLayout>
+  );
+}
+
+function PasswordInput({value, onChange, busy}: {
+  value: string; onChange: (value: string) => void; busy: boolean;
+}) {
+  const [show, setShow] = useState(false);
+  const label = show ? "비밀번호 숨기기" : "비밀번호 표시";
+  return (
+    <div>
+      <label htmlFor="admin-password" className="mb-1.5 block font-medium text-gray-700">비밀번호</label>
+      <div className="relative">
+        <input id="admin-password" type={show ? "text" : "password"} autoComplete="current-password"
+          value={value} required disabled={busy} onChange={(event) => onChange(event.target.value)}
+          className="admin-field w-full pr-11" />
+        <button type="button" className="icon-button absolute right-0 top-0" title={label} aria-label={label}
+          disabled={busy} onClick={() => setShow(!show)}>
+          <Icon name={show ? "eye-off" : "eye"} />
+        </button>
+      </div>
+    </div>
   );
 }

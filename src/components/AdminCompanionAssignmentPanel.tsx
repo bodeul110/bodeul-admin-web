@@ -21,6 +21,7 @@ export function AdminCompanionAssignmentPanel({currentUser, item, apiBaseUrl, on
   const [completed, setCompleted] = useState(false);
   const submitting = useRef(false);
   const assignable = canAssignManager(item);
+  const changed = query.trim() !== search.query;
 
   useEffect(() => {
     if (!assignable) return;
@@ -35,7 +36,7 @@ export function AdminCompanionAssignmentPanel({currentUser, item, apiBaseUrl, on
 
   async function assign() {
     const manager = page.items.find((candidate) => candidate.id === managerId);
-    if (!manager || !assignable || loading || locked || submitting.current) return;
+    if (!manager || !assignable || changed || loading || locked || submitting.current) return;
     const confirmation = ["다음 예약에 매니저를 배정하시겠습니까?", item.publicCode,
       `환자: ${item.patientName || "이름 미등록"}`, `${item.hospitalName} · ${item.departmentName}`,
       new Date(item.appointmentAt).toLocaleString("ko-KR"), `매니저: ${assignmentManagerLabel(manager)}`].join("\n");
@@ -67,17 +68,21 @@ export function AdminCompanionAssignmentPanel({currentUser, item, apiBaseUrl, on
     {!assignable ? <p className="text-sm text-gray-600">현재 예약은 신규 배정 대상이 아닙니다.</p> : <>
       <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
         event.preventDefault();
-        if (posting || locked) return;
+        if (posting || locked || loading) return;
         setLoading(true); setManagerId(""); setPage({items: [], hasMore: false}); setMessage("");
         setSearch({query: query.trim(), revision: search.revision + 1});
       }}>
         <label className="min-w-0 flex-1 text-xs font-medium text-gray-700">이름 또는 이메일
-          <input value={query} onChange={(event) => setQuery(event.target.value)} maxLength={100} disabled={posting || locked}
-            className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2 text-sm" />
+          <input value={query} onChange={(event) => {
+            setQuery(event.target.value);
+            setManagerId("");
+          }} maxLength={100} disabled={posting || locked} autoComplete="off"
+            className="admin-field mt-1 block w-full" />
         </label>
-        <button type="submit" disabled={posting || locked || loading} className="h-10 shrink-0 rounded-md border border-gray-300 px-3 text-sm disabled:opacity-50">매니저 검색</button>
+        <button type="submit" disabled={posting || locked || loading} className="secondary-action">매니저 검색</button>
       </form>
-      {loading ? <p role="status" className="text-sm text-gray-600">매니저 조회 중</p> : <>
+      {changed ? <p role="status" className="text-sm text-gray-600">검색어가 변경되었습니다. 다시 검색해 주세요.</p>
+        : loading ? <p role="status" className="text-sm text-gray-600">매니저 조회 중</p> : <>
         {!page.items.length ? <p className="text-sm text-gray-600">일치하는 매니저가 없습니다.</p> : <label className="block text-xs font-medium text-gray-700">배정 매니저 선택
           <select value={managerId} onChange={(event) => setManagerId(event.target.value)} disabled={posting || locked}
             className="mt-1 block h-10 w-full min-w-0 rounded-md border border-gray-300 bg-white px-3 text-sm">
@@ -89,10 +94,10 @@ export function AdminCompanionAssignmentPanel({currentUser, item, apiBaseUrl, on
       </>}
       <label className="block text-xs font-medium text-gray-700">배정 메모 (선택)
         <textarea value={reason} onChange={(event) => setReason(event.target.value)} maxLength={500} rows={2} disabled={posting || locked}
-          className="mt-1 block w-full resize-y rounded-md border border-gray-300 px-3 py-2 text-sm" />
+          className="admin-field mt-1 block w-full resize-y py-2" />
       </label>
-      <button type="button" onClick={() => { void assign(); }} disabled={!managerId || loading || posting || locked}
-        className="h-10 rounded-md bg-blue-600 px-4 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
+      <button type="button" onClick={() => { void assign(); }} disabled={!managerId || changed || loading || posting || locked}
+        className="primary-action">
         {posting ? "배정 중" : "매니저 배정"}
       </button>
     </>}
