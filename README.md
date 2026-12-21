@@ -105,8 +105,10 @@ App Check는 `observe`에서 정상·누락·위조·다른 Web App ID와 검증
 
 ## 실행과 검증
 
+[관리자 웹 CI](.github/workflows/admin-web.yml)와 같은 Node 22 환경에서 검증합니다. 일반 `npm ci`는 지원하지 않는 Node 버전도 경고만 남길 수 있어 설치할 때 `--engine-strict`를 사용합니다. `EBADENGINE`이 나오면 해당 패키지와 하위 의존성의 요구 버전을 확인하세요. 오류를 무시하거나 CI만 상위 버전으로 올리면 실제 배포 환경과 달라질 수 있습니다.
+
 ```powershell
-npm ci
+npm ci --engine-strict
 npm run dev
 npm run test
 npm run lint
