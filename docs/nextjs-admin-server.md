@@ -16,7 +16,7 @@
 - App Check는 `off`·`observe`·`enforce`를 분리하고 VALID 요청 확인 전에는 `observe`까지만 사용한다.
 - PostgreSQL `app_users.firebase_uid`의 역할이 `ADMIN`이고 `admin_role_assignments`의 세부 역할이 활성 상태일 때만 요청을 허용한다.
 - `SUPER_ADMIN`, `OPERATIONS`, `DEVELOPER` 권한을 서버에서 분리하고 세부 역할이 없으면 실패하도록 닫는다.
-- 매니저 증빙 원본은 Firebase Admin SDK가 서버에서만 읽는다. 서버는 metadata와 magic bytes를 함께 확인하고 JPEG·PNG·WebP만 `sharp`로 디코딩해 실제 워터마크가 포함된 WebP 파생본으로 다시 만든 뒤 파생본만 브라우저에 inline 응답한다.
+- 매니저 증빙 원본은 서버에서만 읽는다. 지정된 개발 심사는 [배포 한정 전용 연결](preview-manager-review.md)을, 기존 경로는 Firebase Admin SDK를 사용한다. 서버는 metadata와 magic bytes를 함께 확인하고 JPEG·PNG·WebP만 `sharp`로 디코딩해 실제 워터마크가 포함된 WebP 파생본으로 다시 만든 뒤 파생본만 브라우저에 inline 응답한다.
 - PDF 객체 그래프를 안전하게 제거할 격리 래스터화 런타임이 현재 Vercel 구성에 없으므로 PDF 미리보기는 fail-closed한다. PDF 페이지를 `copyPages`로 새 문서에 복사하거나 원본 bytes를 iframe에 전달하지 않는다.
 - 원문 확인 사유는 UTF-8 JSON 본문으로 전달하고, 성공·거부·실패 결과를 PostgreSQL 감사 기록에 구분한다. 감사 기록에 실패하면 파생본 bytes와 증거 token을 반환하지 않는다.
 - 미리보기마다 actor·매니저·문서 종류·Storage 경로 HMAC digest·객체 generation·원본 SHA-256 digest·원본 content type·`managerDocumentUpdatedAt` canonical revision·10분 만료를 서버 HMAC으로 서명한 불투명 증거 token을 발급한다. 브라우저는 내용을 해석하지 않고 현재 canonical 자격 증빙(`license` 또는 `nursingLicense`) token 하나를 승인 요청에 그대로 보낸다.
@@ -60,6 +60,7 @@
 | `ADMIN_DATABASE_URL` | 서버 | 관리자 최소 권한 PostgreSQL 연결. 제한된 조회와 허용된 업무 함수 호출에 사용 |
 | `ADMIN_BANK_TRANSFER_WRITES_ENABLED` | 서버 | 기본 `false`. V23 적용 후 로컬 개발·Vercel Preview에서만 `true`로 결제 상태 기록을 허용하며 Production은 거부 |
 | `ADMIN_APP_CHECK_MODE` | 서버 | `off`, `observe`, `enforce` 전환 |
+| `MANAGER_REVIEW_TARGET_SHA256` | 서버 | 개발 Preview의 `dev`에서만 지정하는 심사 대상 UID 해시. 미지정 Preview는 서류 열람·심사 저장을 차단한다. |
 | `MANAGER_REVIEW_OUTBOX_HMAC_KEY` | 서버 | 매니저 심사 outbox, Storage 경로 digest와 10분 문서 증거 token 서명용 32바이트 이상 난수 키. Preview와 Production은 서로 다른 값을 사용 |
 | `ADMIN_MFA_MODE` | 서버 | 관리자 다중 인증 관찰·강제 전환 |
 | `ADMIN_MFA_ENFORCE_READY` | 서버 | 전 관리자 MFA 등록·복구 확인 뒤 강제 전환을 명시 승인 |
