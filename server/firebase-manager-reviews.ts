@@ -4,6 +4,7 @@ import {createHash} from "node:crypto";
 import {FieldValue, getFirestore, Timestamp, type DocumentData, type Firestore} from "firebase-admin/firestore";
 import {getStorage} from "firebase-admin/storage";
 
+import type {ReviewConnection} from "./firebase-review-access";
 import {getFirebaseAdminApp} from "./firebase-admin";
 import {assertManagerReviewCredentials} from "./manager-review-credentials";
 import type {
@@ -66,6 +67,7 @@ export async function saveManagerReview(
   documentEvidence: readonly ManagerDocumentEvidence[],
   documentEvidenceDigest: string,
   submissionRevision: string,
+  connection?: ReviewConnection,
 ): Promise<{readonly auditState: "PENDING" | "DELIVERED"}> {
   if (managerDocumentEvidenceSetDigest(documentEvidence) !== documentEvidenceDigest
       || (status === "APPROVED" && documentEvidence.length !== 1)
@@ -82,7 +84,7 @@ export async function saveManagerReview(
     submissionRevision,
   };
   const payloadHash = managerReviewOperationHash(operationPayload, hmacKey);
-  const firestore = getFirestore(getFirebaseAdminApp());
+  const firestore = connection?.firestore ?? getFirestore(getFirebaseAdminApp());
   const reference = firestore.collection("users").doc(managerUserId);
   const outboxReference = firestore.collection("adminAuditOutbox").doc(operationId);
   return firestore.runTransaction(async (transaction) => {
@@ -170,8 +172,10 @@ export async function saveManagerReview(
 export async function markManagerReviewAuditDelivered(
   operationId: string,
   auditId: string,
+  connection?: ReviewConnection,
 ): Promise<void> {
-  await getFirestore(getFirebaseAdminApp()).collection("adminAuditOutbox").doc(operationId).update({
+  const firestore = connection?.firestore ?? getFirestore(getFirebaseAdminApp());
+  await firestore.collection("adminAuditOutbox").doc(operationId).update({
     state: "DELIVERED",
     postgresAuditId: auditId,
     deliveredAt: FieldValue.serverTimestamp(),
@@ -236,8 +240,10 @@ export async function loadManagerDocument(
   documentKey: ManagerDocumentKey,
   actorAdminUserId: string,
   hmacKey: string,
+  connection?: ReviewConnection,
 ): Promise<AdminManagerDocument | null> {
-  const userSnapshot = await getFirestore(getFirebaseAdminApp())
+  const firestore = connection?.firestore ?? getFirestore(getFirebaseAdminApp());
+  const userSnapshot = await firestore
     .collection("users")
     .doc(managerUserId)
     .get();
@@ -258,14 +264,9 @@ export async function loadManagerDocument(
     return null;
   }
   const explicitPath = canonicalDocument.storagePath;
-  const bucket = getStorage(getFirebaseAdminApp()).bucket();
-  const file = bucket.file(explicitPath);
-
-  const [exists] = await file.exists();
-  if (!exists) {
-    return null;
-  }
-  const [metadata] = await file.getMetadata();
+  const objects = connection ?? legacyObjects();
+  const metadata = await objects.metadata(explicitPath);
+  if (!metadata) return null;
   const generation = readText(metadata.generation);
   const contentType = normalizeInlineManagerDocumentContentType(readText(metadata.contentType));
   const size = Number(metadata.size || 0);
@@ -275,9 +276,7 @@ export async function loadManagerDocument(
   if (!Number.isFinite(size) || size < 1 || size > 10 * 1024 * 1024) {
     throw new Error("허용하지 않는 매니저 문서 형식 또는 크기입니다.");
   }
-  const generationFile = bucket.file(explicitPath, {generation});
-  const [bytes] = await generationFile.download();
-  const sourceBytes = new Uint8Array(bytes);
+  const sourceBytes = await objects.download(explicitPath, generation);
   const digest = createHash("sha256").update(sourceBytes).digest("hex");
   const preview = await createManagerDocumentPreview(
     sourceBytes,
@@ -307,9 +306,11 @@ export async function verifyManagerDocumentEvidenceTokens(
   actorAdminUserId: string,
   managerUserId: string,
   hmacKey: string,
+  connection?: ReviewConnection,
 ): Promise<readonly ManagerDocumentEvidence[]> {
   const evidence = verifyManagerDocumentEvidenceSet(tokens, hmacKey, {actorAdminUserId, managerUserId});
-  const userSnapshot = await getFirestore(getFirebaseAdminApp()).collection("users").doc(managerUserId).get();
+  const firestore = connection?.firestore ?? getFirestore(getFirebaseAdminApp());
+  const userSnapshot = await firestore.collection("users").doc(managerUserId).get();
   if (!userSnapshot.exists || userSnapshot.data()?.role !== "MANAGER") {
     throw codedError("P0005", "매니저 계정을 찾지 못했습니다.");
   }
@@ -327,13 +328,29 @@ export async function verifyManagerDocumentEvidenceTokens(
       || managerDocumentStoragePathDigest(canonicalDocument.storagePath, hmacKey) !== item.storagePathDigest) {
     throw codedError("P0005", "확인한 뒤 제출 문서 포인터가 변경되었습니다.");
   }
-  await assertCurrentStorageEvidence(item, canonicalDocument.storagePath);
+  await assertCurrentStorageEvidence(item, canonicalDocument.storagePath, connection);
   return evidence;
+}
+
+function legacyObjects() {
+  const bucket = getStorage(getFirebaseAdminApp()).bucket();
+  return {
+    async metadata(path: string) {
+      const file = bucket.file(path);
+      if (!(await file.exists())[0]) return null;
+      return (await file.getMetadata())[0];
+    },
+    async download(path: string, generation: string) {
+      const [bytes] = await bucket.file(path, {generation}).download();
+      return new Uint8Array(bytes);
+    },
+  };
 }
 
 async function assertCurrentStorageEvidence(
   evidence: ManagerDocumentEvidence,
   storagePath: string,
+  connection?: ReviewConnection,
 ): Promise<void> {
   if (!isAllowedManagerDocumentStoragePath(
     evidence.managerUserId,
@@ -343,10 +360,9 @@ async function assertCurrentStorageEvidence(
     throw codedError("P0005", "문서 확인 증거의 저장 경로가 올바르지 않습니다.");
   }
   try {
-    const bucket = getStorage(getFirebaseAdminApp()).bucket();
-    const currentFile = bucket.file(storagePath);
-    const [currentMetadata] = await currentFile.getMetadata();
-    if (readText(currentMetadata.generation) !== evidence.generation
+    const objects = connection ?? legacyObjects();
+    const currentMetadata = await objects.metadata(storagePath);
+    if (!currentMetadata || readText(currentMetadata.generation) !== evidence.generation
         || normalizeInlineManagerDocumentContentType(readText(currentMetadata.contentType)) !== evidence.contentType) {
       throw codedError("P0005", "확인한 뒤 제출 문서가 변경되었습니다.");
     }
@@ -354,8 +370,7 @@ async function assertCurrentStorageEvidence(
     if (!Number.isFinite(size) || size < 1 || size > 10 * 1024 * 1024) {
       throw codedError("P0005", "현재 제출 문서의 크기가 허용 범위를 벗어났습니다.");
     }
-    const [bytes] = await bucket.file(storagePath, {generation: evidence.generation}).download();
-    const actualBytes = new Uint8Array(bytes);
+    const actualBytes = await objects.download(storagePath, evidence.generation);
     const actualContentType = await detectManagerDocumentContentType(actualBytes);
     const actualDigest = createHash("sha256").update(actualBytes).digest("hex");
     if (actualContentType !== evidence.contentType || actualDigest !== evidence.digest) {

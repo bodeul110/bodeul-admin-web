@@ -4,18 +4,8 @@ import {
   handleLoadManagerDocument,
   parseManagerDocumentReasonBody,
 } from "../../../../../../server/admin-manager-reviews";
-import {createAdminAppCheckDependencies, verifyFirebaseIdToken} from "../../../../../../server/firebase-admin";
-import {
-  listManagerReviews,
-  loadManagerDocument,
-  markManagerReviewAuditDelivered,
-  reconcilePendingManagerReviewAudits,
-  saveManagerReview,
-  verifyManagerDocumentEvidenceTokens,
-} from "../../../../../../server/firebase-manager-reviews";
-import {findAppUserByFirebaseUid, recordAdminAccessAudit} from "../../../../../../server/postgres";
+import {withReviewDependencies} from "../../../../../../server/manager-review-dependencies";
 import {managerDocumentResponseHeaders} from "../../../../../../server/manager-document-response";
-import {requireManagerReviewOutboxHmacKey} from "../../../../../../server/manager-review-outbox";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -29,31 +19,14 @@ export async function POST(request: Request, context: RouteContext) {
   let body: unknown = null;
   try { body = await request.json(); } catch { /* 처리기에서 400으로 정규화한다. */ }
   const reason = parseManagerDocumentReasonBody(body);
-  const result = await handleLoadManagerDocument(
+  const result = await withReviewDependencies(deps => handleLoadManagerDocument(
     request.headers.get("authorization"),
     request.headers.get("x-firebase-appcheck"),
     params.managerUserId,
     params.documentKey,
     reason,
-    {
-      ...createAdminAppCheckDependencies(),
-      verifyIdToken: verifyFirebaseIdToken,
-      findAppUserByFirebaseUid,
-      listManagerReviews,
-      saveManagerReview,
-      verifyManagerDocumentEvidenceTokens,
-      getManagerReviewOutboxHmacKey: () => requireManagerReviewOutboxHmacKey(
-        process.env.MANAGER_REVIEW_OUTBOX_HMAC_KEY,
-      ),
-      markManagerReviewAuditDelivered,
-      reconcilePendingManagerReviewAudits: () => reconcilePendingManagerReviewAudits(
-        recordAdminAccessAudit,
-        requireManagerReviewOutboxHmacKey(process.env.MANAGER_REVIEW_OUTBOX_HMAC_KEY),
-      ),
-      loadManagerDocument,
-      recordAdminAccessAudit,
-    },
-  );
+    deps,
+  ));
 
   if ("error" in result.body) {
     return NextResponse.json(result.body, {status: result.status, headers: {"Cache-Control": "no-store"}});
