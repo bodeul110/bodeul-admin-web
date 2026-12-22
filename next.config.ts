@@ -32,7 +32,8 @@ const nextConfig: NextConfig = {
   },
   // require(esm)이 비활성인 서버에서도 App Check의 CommonJS·ESM 경계를 번들에서 처리한다.
   transpilePackages: ["firebase-admin", "jwks-rsa", "jose"],
-  serverExternalPackages: ["pg"],
+  // Firestore REST는 64비트 정수의 생성자 이름(Long)을 확인하므로 SDK를 압축하지 않는다.
+  serverExternalPackages: ["pg", "@google-cloud/firestore"],
 };
 
 export default nextConfig;
