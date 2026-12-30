@@ -2,8 +2,9 @@ export const managerLabels = {
   대기: "승인 대기", 검토중: "검토 중", 승인됨: "승인 완료", 반려: "반려",
 } as const;
 export type ManagerStatus = keyof typeof managerLabels;
+export type ReviewGroup = "심사 준비" | "서류 미비";
 export type ManagerFilter = {
-  status: ManagerStatus | "전체";
+  status: ManagerStatus | ReviewGroup | "전체";
   query: string;
   documents: "전체" | "요약" | "증빙" | "미제출" | "메모";
   sort: "심사" | "최신" | "과거" | "이름";
@@ -29,13 +30,15 @@ export function documentCount(manager: Row) {
   return Object.values(manager.documentFiles).filter((file) => file?.fullPath).length;
 }
 
-export function awaitingReview(manager: Row) {
-  return manager.status === "대기" || manager.status === "검토중";
+// 서류 제출 여부만 분류한다. 실제 승인에는 보호 미리보기와 담당자 확인이 필요하다.
+function reviewGroup(manager: Row, count = documentCount(manager)): ReviewGroup | null {
+  if (manager.status !== "대기" && manager.status !== "검토중") return null;
+  return manager.documentSummary.trim() && count === 1 ? "심사 준비" : "서류 미비";
 }
 
 function priority(manager: Row) {
-  if (!awaitingReview(manager)) return 2;
-  return manager.documentSummary.trim() && documentCount(manager) === 1 ? 0 : 1;
+  const group = reviewGroup(manager);
+  return group === "심사 준비" ? 0 : group === "서류 미비" ? 1 : 2;
 }
 
 function compareDate(a: Row, b: Row, recentFirst: boolean) {
@@ -51,6 +54,7 @@ export function managerQueue<T extends Row>(managers: T[], filter: ManagerFilter
   const query = searchKey(filter.query);
   const phone = query.replace(/-/g, "");
   const statuses = {전체: 0, 대기: 0, 검토중: 0, 승인됨: 0, 반려: 0};
+  const reviewGroups = {"심사 준비": 0, "서류 미비": 0};
   const documents = {전체: 0, 요약: 0, 증빙: 0, 미제출: 0, 메모: 0};
   const items = managers.filter((manager) => {
     // 검색 범위는 이름과 서버가 마스킹한 연락처에 한정한다.
@@ -62,11 +66,13 @@ export function managerQueue<T extends Row>(managers: T[], filter: ManagerFilter
       전체: true, 요약: Boolean(manager.documentSummary.trim()), 증빙: count === 1,
       미제출: count === 0, 메모: Boolean(manager.reviewNote.trim()),
     };
-    const matchesStatus = filter.status === "전체" || manager.status === filter.status;
+    const group = reviewGroup(manager, count);
+    const matchesStatus = filter.status === "전체" || manager.status === filter.status || group === filter.status;
     // 메뉴별 개수는 다른 필터를 유지한 채 해당 항목을 선택했을 때의 결과다.
     if (flags[filter.documents]) {
       statuses.전체++;
       statuses[manager.status]++;
+      if (group) reviewGroups[group]++;
     }
     if (matchesStatus) {
       for (const key of Object.keys(flags) as (keyof typeof flags)[]) {
@@ -84,7 +90,7 @@ export function managerQueue<T extends Row>(managers: T[], filter: ManagerFilter
     }
     return compareDate(a, b, filter.sort === "최신");
   });
-  return {items, statuses, documents};
+  return {items, statuses, reviewGroups, documents};
 }
 
 export function pageOf<T>(items: T[], requested: number, size = 10) {

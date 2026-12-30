@@ -30,7 +30,8 @@ flowchart LR
 
 - Firebase Auth 기반 관리자 로그인
 - 로그인·2차 인증·관리 화면의 개발/운영 배포 환경 표시
-- 대시보드에서 심사 상태별 목록으로 이동, 이름·마스킹된 연락처 검색과 제출 서류 필터
+- [예약·동행 현황](docs/appointment-operations.md)에서 오늘 일정, 최근 접수와 배정·입금 대기, 동행 중인 예약 확인
+- 대시보드에서 심사 준비·서류 미비 및 상태별 심사 목록으로 이동, 이름·마스킹된 연락처 검색과 제출 서류 필터
 - 심사 우선순 정렬: 대기·검토 중인 매니저 중 요약과 자격 증빙을 제출한 사람을 먼저, 같은 조건이면 가입일이 오래된 순으로 표시
 - Firebase Storage 원본을 서버에서 검증·정제한 워터마크 보호 미리보기
 - 매니저 서류 승인·반려
@@ -55,7 +56,8 @@ flowchart LR
 | Method | Path | 인증·인가 | 설명 |
 | --- | --- | --- | --- |
 | `GET` | `/admin/hospital-guides?limit=50` | Firebase ID token + App Check + PostgreSQL `ADMIN` | 병원 가이드 목록 조회 |
-| `POST` | `/admin/appointments/public-code` | Firebase ID token + App Check + PostgreSQL `ADMIN` | JSON 본문의 `publicCode`를 정확 검색하며 감사·요청 제한 적용 |
+| `GET` | `/admin/appointments/operations` | Firebase ID token + App Check + `SUPER_ADMIN`/`OPERATIONS` | 예약·동행 집계 및 상태·만남 날짜별 목록 조회 |
+| `POST` | `/admin/appointments/public-code` | Firebase ID token + App Check + `SUPER_ADMIN`/`OPERATIONS` | JSON 본문의 `publicCode`를 정확 검색하며 감사·요청 제한 적용 |
 | `GET` | `/admin/companion-assignments/managers?q=...` | Firebase ID token + App Check + `SUPER_ADMIN`/`OPERATIONS` | 이름·이메일로 배정 후보 검색, 최대 50명과 추가 결과 여부 반환 |
 | `POST` | `/admin/companion-assignments` | Firebase ID token + App Check + `SUPER_ADMIN`/`OPERATIONS` | 예약 버전·상태를 확인한 뒤 허용된 DB 함수로 매니저 배정 |
 | `GET/POST` | `/admin/manager-reviews` | Firebase ID token + App Check + `SUPER_ADMIN`/`OPERATIONS` | 목록 조회와 증거 기반 승인·반려 |

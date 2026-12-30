@@ -1,11 +1,15 @@
 import {Icon} from "./Icon";
 import {normalizePublicCode} from "../appointmentSearch";
-import {useRef, useState} from "react";
+import {operationLabel} from "../appointmentOperations";
+import {useEffect, useRef, useState} from "react";
 import type {FormEvent} from "react";
 import type {User as FirebaseUser} from "firebase/auth";
 import {AdminPaymentPanel} from "./AdminPaymentPanel";
 import {AdminCompanionAssignmentPanel} from "./AdminCompanionAssignmentPanel";
-import {assignedManagerLabel} from "../adminAssignment";
+import {
+  appointmentPaymentLabel, assignedManagerLabel, formatAppointmentTime,
+  hasAdminPaymentLedger, isPreviewPayment, paymentMethodLabel,
+} from "../adminAssignment";
 
 import {
   BodeulApiError,
@@ -18,14 +22,19 @@ type AppointmentPublicCodeSearchPanelProps = {
   readonly currentUser: FirebaseUser | null;
   readonly dataBackend: BodeulDataBackend;
   readonly apiBaseUrl: string;
+  readonly initialCode?: string;
+  readonly onProcessing: (busy: boolean) => void;
 };
 
 export function AppointmentPublicCodeSearchPanel({
   currentUser,
   dataBackend,
   apiBaseUrl,
+  initialCode = "",
+  onProcessing,
 }: AppointmentPublicCodeSearchPanelProps) {
-  const [publicCode, setPublicCode] = useState("");
+  const [publicCode, setPublicCode] = useState(initialCode);
+  const initialSearchStarted = useRef(false);
   const [item, setItem] = useState<AppointmentPublicCodeSearchItem | null>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [message, setMessage] = useState("");
@@ -33,8 +42,25 @@ export function AppointmentPublicCodeSearchPanel({
   const [searchRevision, setSearchRevision] = useState(0);
   const input = useRef<HTMLInputElement>(null);
   const [paymentBusy, setPaymentBusy] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
   const locked = isLoading || assigning || paymentBusy;
   const isApiMode = dataBackend === "api";
+
+  useEffect(() => {
+    const processing = assigning || paymentBusy;
+    onProcessing(processing);
+    if (!processing) return;
+    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); event.returnValue = true; };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [assigning, paymentBusy, onProcessing]);
+
+  useEffect(() => {
+    if (!initialCode || !currentUser || !isApiMode || initialSearchStarted.current) return;
+    // 목록에서 열어도 수동 검색과 동일한 감사 경로를 쓰고, 개발 모드의 이중 실행을 막는다.
+    initialSearchStarted.current = true;
+    input.current?.form?.requestSubmit();
+  }, [initialCode, currentUser, isApiMode]);
 
   function changeCode(code: string) {
     if (locked) return;
@@ -58,6 +84,7 @@ export function AppointmentPublicCodeSearchPanel({
     }
 
     setIsLoading(true);
+    setRefreshFailed(false);
     setSearchRevision((value) => value + 1);
     setItem(null);
     setMessage("");
@@ -70,6 +97,16 @@ export function AppointmentPublicCodeSearchPanel({
       setMessage(resolveErrorMessage(error));
     } finally {
       setIsLoading(false);
+    }
+  }
+
+  async function refreshAfterChange() {
+    if (!currentUser || !item) return;
+    // 입금 처리도 예약 버전을 바꾸므로 이전 응답으로 다음 배정을 허용하지 않는다.
+    try {
+      setItem(await fetchAppointmentByPublicCode(currentUser, item.publicCode, {baseUrl: apiBaseUrl}));
+    } catch {
+      setRefreshFailed(true);
     }
   }
 
@@ -115,39 +152,53 @@ export function AppointmentPublicCodeSearchPanel({
               <p role="status" className="mt-1 text-lg font-semibold text-gray-900">{item.publicCode}</p>
             </div>
             <span className="rounded-full bg-blue-50 px-3 py-1 text-xs font-medium text-blue-700">
-              {statusLabel(item.status)}
+              {operationLabel(item)}{item.step && ` · ${item.step}`}
             </span>
           </div>
           <dl className="grid gap-4 px-4 py-4 sm:grid-cols-2">
             <ResultField label="병원" value={`${item.hospitalName} · ${item.departmentName}`} />
-            <ResultField label="예약 일시" value={formatDateTime(item.appointmentAt)} />
+            <ResultField label="배정 매니저" value={assignedManagerLabel(item)} />
+            <ResultField label="만남 시간 (한국 시간)" value={formatAppointmentTime(item.appointmentAt)} />
+            <ResultField label="병원 예약 시간 (한국 시간)" value={formatAppointmentTime(item.hospitalAppointmentAt)} />
             <ResultField label="환자" value={item.patientName || "-"} />
             <ResultField label="보호자" value={item.guardianName || "-"} />
-            <ResultField label="배정 매니저" value={assignedManagerLabel(item)} />
-            <ResultField label="내부 예약 ID" value={item.id} breakAll />
+            <ResultField label="결제 수단" value={paymentMethodLabel(item.paymentMethod)} />
+            <ResultField label="결제 상태" value={appointmentPaymentLabel(item.paymentStatus)} />
           </dl>
+          {isPreviewPayment(item.paymentStatus) && (
+            <p className="mx-4 mb-4 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+              모의 결제 예약입니다. 실제 결제나 입금이 발생하지 않으며 입금 확인과 환불 처리 대상에서 제외됩니다.
+            </p>
+          )}
+          <p className="break-all border-t border-gray-100 px-4 py-3 text-xs text-gray-500">내부 예약 ID · {item.id}</p>
         </section>
       )}
+      {item && refreshFailed && <p role="alert" className="rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">
+        최신 예약 정보를 불러오지 못했습니다. 다음 작업 전에 예약 코드를 다시 검색해 주세요.
+      </p>}
       {item && currentUser && isApiMode && (
-        <AdminCompanionAssignmentPanel key={`${currentUser.uid}:${item.id}:${apiBaseUrl}:${searchRevision}`}
-          currentUser={currentUser} item={item} apiBaseUrl={apiBaseUrl} onBusyChange={setAssigning}
-          onAssigned={async () => {
-            setItem(await fetchAppointmentByPublicCode(currentUser, item.publicCode, {baseUrl: apiBaseUrl}));
-          }} />
+        <fieldset className="min-w-0" disabled={paymentBusy || refreshFailed}>
+          <AdminCompanionAssignmentPanel key={`${currentUser.uid}:${item.id}:${apiBaseUrl}:${searchRevision}`}
+            currentUser={currentUser} item={item} apiBaseUrl={apiBaseUrl} onBusyChange={setAssigning}
+            onAssigned={refreshAfterChange} />
+        </fieldset>
       )}
-      {item && currentUser && isApiMode && item.paymentMethod === "BANK_TRANSFER" && (
-        <AdminPaymentPanel key={`${currentUser.uid}:${item.id}:${apiBaseUrl}`} currentUser={currentUser}
-          appointmentRequestId={item.id} apiBaseUrl={apiBaseUrl} onBusyChange={setPaymentBusy} />
+      {item && currentUser && isApiMode && hasAdminPaymentLedger(item) && (
+        <fieldset className="min-w-0" disabled={assigning || refreshFailed}>
+          <AdminPaymentPanel key={`${currentUser.uid}:${item.id}:${apiBaseUrl}`} currentUser={currentUser}
+            appointmentRequestId={item.id} apiBaseUrl={apiBaseUrl} onBusyChange={setPaymentBusy}
+            onChanged={refreshAfterChange} />
+        </fieldset>
       )}
     </div>
   );
 }
 
-function ResultField({label, value, breakAll = false}: {label: string; value: string; breakAll?: boolean}) {
+function ResultField({label, value}: {label: string; value: string}) {
   return (
-    <div>
+    <div className="min-w-0">
       <dt className="text-xs font-medium text-gray-500">{label}</dt>
-      <dd className={`mt-1 text-sm text-gray-900 ${breakAll ? "break-all" : ""}`}>{value}</dd>
+      <dd className="mt-1 break-words text-sm text-gray-900">{value}</dd>
     </div>
   );
 }
@@ -157,20 +208,4 @@ function resolveErrorMessage(error: unknown): string {
     return error.message;
   }
   return "예약 코드 검색 중 알 수 없는 오류가 발생했습니다.";
-}
-
-function formatDateTime(value: string): string {
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? value : date.toLocaleString("ko-KR");
-}
-
-function statusLabel(status: string): string {
-  const labels: Record<string, string> = {
-    REQUESTED: "매칭 대기",
-    MATCHED: "매칭 완료",
-    IN_PROGRESS: "동행 중",
-    COMPLETED: "완료",
-    CANCELED: "취소",
-  };
-  return labels[status] || status;
 }

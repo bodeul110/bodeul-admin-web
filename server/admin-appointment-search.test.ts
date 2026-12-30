@@ -8,10 +8,13 @@ import {
 } from "./admin-appointment-search.ts";
 
 const ITEM = {
+  phase: "matched",
+  step: null,
   id: "27bf3a07-6605-48ab-adbf-c7b18551a639",
   publicCode: "BD-ABC123",
   status: "MATCHED",
   appointmentAt: "2026-12-20T01:30:00.000Z",
+  hospitalAppointmentAt: "2026-12-20T02:30:00.000Z",
   hospitalName: "서울대학교병원",
   departmentName: "내과",
   patientName: "환자 사용자",
@@ -20,6 +23,7 @@ const ITEM = {
   managerName: "매니저 사용자",
   version: 1,
   paymentMethod: "CARD",
+  paymentStatus: "AUTHORIZED",
 } as const;
 
 const dependencies: AdminAppointmentSearchDependencies = {
@@ -63,6 +67,16 @@ test("관리자만 정확 코드로 예약을 조회한다", async () => {
 
   assert.equal(result.status, 200);
   assert.deepEqual("item" in result.body ? result.body.item : null, ITEM);
+});
+
+test("병원 예약 시간이 없는 기존 예약도 결제 상태와 만남 시간을 유지한다", async () => {
+  const item = {...ITEM, hospitalAppointmentAt: null, paymentMethod: "BANK_TRANSFER", paymentStatus: "DEPOSIT_CONFIRMED"};
+  const result = await handleAdminAppointmentSearch("Bearer firebase-token", null, item.publicCode, {
+    ...dependencies,
+    async findAppointmentByPublicCode() { return {status: "FOUND", item}; },
+  });
+  assert.equal(result.status, 200);
+  assert.deepEqual(result.body, {item});
 });
 
 test("형식이 잘못된 코드는 데이터베이스를 호출하지 않는다", async () => {

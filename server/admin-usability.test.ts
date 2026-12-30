@@ -25,6 +25,28 @@ test("심사 우선순은 서류를 갖춘 대기·검토 건을 오래된 가�
   assert.deepEqual(rows.map(item => item.name), ["가", "나", "다", "라", "마"]);
 });
 
+test("대시보드 심사 준비와 서류 미비 집계는 대기·검토 중인 매니저만 나눠서 목록으로 연결한다", () => {
+  const rows = [
+    manager("가", "승인됨", 1),
+    manager("나", "대기", 2, false),
+    manager("다", "검토중", 3),
+    {...manager("라", "검토중", 4), documentSummary: " "},
+    manager("마", "반려", 5, false),
+    manager("바", "대기", 6),
+    {...manager("사", "대기", 7, false), documentSummary: ""},
+  ];
+  const summary = managerQueue(rows, initialFilter);
+  const ready = managerQueue(rows, {...initialFilter, status: "심사 준비"});
+  const missing = managerQueue(rows, {...initialFilter, status: "서류 미비"});
+  assert.deepEqual(ready.items, [rows[2], rows[5]]);
+  assert.deepEqual(missing.items, [rows[1], rows[3], rows[6]]);
+  assert.deepEqual(summary.reviewGroups, {"심사 준비": ready.items.length, "서류 미비": missing.items.length});
+  assert.equal(summary.statuses.대기 + summary.statuses.검토중, ready.items.length + missing.items.length);
+  assert.deepEqual(missing.documents, {전체: 3, 요약: 1, 증빙: 1, 미제출: 2, 메모: 0});
+  assert.deepEqual(managerQueue(rows, {...initialFilter, status: "서류 미비", query: "라", documents: "증빙"}).items, [rows[3]]);
+  assert.deepEqual(managerQueue([], initialFilter).reviewGroups, {"심사 준비": 0, "서류 미비": 0});
+});
+
 test("이름과 마스킹된 연락처로만 검색하고 서류 본문·메모·숨은 전화번호는 검색하지 않는다", () => {
   const rows = [{...manager("김보들", "대기", 3), reviewNote: "반려사유"}];
   for (const query of ["김 보들", "ab***", "010****1234", "1234"]) {

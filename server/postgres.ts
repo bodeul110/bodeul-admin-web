@@ -5,6 +5,8 @@ import {Pool, type PoolConfig} from "pg";
 import type {AdminDetailRole, AppUserIdentity, AppUserRole} from "./admin-auth";
 import type {CompanionAssignmentCommand} from "./admin-companion-assignments";
 import type {HospitalGuideItem} from "./admin-hospital-guides";
+import {operationPageParams, operationPageSql, operationPhaseSql, previewExpiredSql, stepTitleSql} from "./appointment-operations";
+import type {OperationPhase, OperationQuery} from "../src/appointmentOperations";
 import type {
   AppointmentPublicCodeLookup,
   AppointmentPublicCodeSearchItem,
@@ -33,11 +35,14 @@ type AppUserRow = {
 };
 
 type AppointmentPublicCodeSearchRow = {
+  readonly phase: OperationPhase | "expired";
+  readonly step: string | null;
   readonly lookup_status: "FOUND" | "NOT_FOUND" | "RATE_LIMITED";
   readonly appointment_request_id: string | null;
   readonly public_code: string | null;
   readonly appointment_status: string | null;
   readonly appointment_at: Date | string | null;
+  readonly hospital_appointment_at: Date | string | null;
   readonly hospital_name: string | null;
   readonly department_name: string | null;
   readonly patient_name: string | null;
@@ -46,6 +51,7 @@ type AppointmentPublicCodeSearchRow = {
   readonly manager_name: string | null;
   readonly version?: string | number;
   readonly payment_method?: string;
+  readonly payment_status?: string;
   readonly manager_firebase_uid?: string | null;
 };
 
@@ -294,12 +300,18 @@ export async function findAppointmentByPublicCode(
   }
 
   // 감사·횟수 제한을 통과한 예약만 읽고, 상태와 낙관적 잠금 버전을 같은 스냅샷으로 반환한다.
+  // V30 이전에는 병원 예약 시각 열이 없어도 만남 시각으로 대체하지 않고 미입력으로 표시한다.
   const current = await getAdminPool().query<AppointmentPublicCodeSearchRow>(
-    `select a.id as appointment_request_id, a.public_code, a.status as appointment_status,
+    `select a.id as appointment_request_id, a.public_code,
+      ${operationPhaseSql} as phase, ${stepTitleSql} as step,
+      case when ${previewExpiredSql} then 'CANCELED' else a.status end as appointment_status,
       a.appointment_at, a.hospital_name, a.department_name, a.patient_name, a.guardian_name,
+      (to_jsonb(a)->>'hospital_appointment_at')::timestamptz as hospital_appointment_at,
       a.manager_user_id, m.name as manager_name, m.firebase_uid as manager_firebase_uid,
-      a.version, a.payment_method_code as payment_method
+      a.version, a.payment_method_code as payment_method,
+      case when ${previewExpiredSql} then 'PREVIEW_EXPIRED' else a.payment_status_code end as payment_status
     from bodeul.appointment_requests a left join bodeul.app_users m on m.id = a.manager_user_id
+    left join bodeul.companion_sessions s on s.appointment_request_id = a.id
     where a.id = $1::uuid`, [lookup.appointment_request_id],
   );
   const row = current.rows[0];
@@ -311,10 +323,13 @@ export async function findAppointmentByPublicCode(
   }
 
   const item: AppointmentPublicCodeSearchItem = {
+    phase: row.phase === "expired" ? "canceled" : row.phase,
+    step: row.phase === "active" ? row.step : null,
     id: requiredDatabaseText(row.appointment_request_id, "appointment_request_id"),
     publicCode: requiredDatabaseText(row.public_code, "public_code"),
     status: requiredDatabaseText(row.appointment_status, "appointment_status"),
     appointmentAt: toTimestampString(row.appointment_at),
+    hospitalAppointmentAt: row.hospital_appointment_at ? toTimestampString(row.hospital_appointment_at) : null,
     hospitalName: requiredDatabaseText(row.hospital_name, "hospital_name"),
     departmentName: requiredDatabaseText(row.department_name, "department_name"),
     patientName: row.patient_name || "",
@@ -323,6 +338,7 @@ export async function findAppointmentByPublicCode(
     managerName,
     version: appointmentVersion(row.version === undefined ? undefined : Number(row.version)),
     paymentMethod: requiredDatabaseText(row.payment_method ?? null, "payment_method"),
+    paymentStatus: requiredDatabaseText(row.payment_status ?? null, "payment_status"),
   };
   return {status: "FOUND", item};
 }
@@ -376,6 +392,11 @@ export async function transitionAdminPayment(
   } finally {
     client.release();
   }
+}
+
+export async function listAppointmentOperations(query: OperationQuery): Promise<unknown> {
+  const {rows} = await getAdminPool().query<{result: unknown}>(operationPageSql, operationPageParams(query));
+  return rows[0]?.result;
 }
 
 function getAdminPool(): Pool {

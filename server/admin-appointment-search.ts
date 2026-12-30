@@ -5,10 +5,13 @@ import {
 } from "./admin-auth.ts";
 
 export type AppointmentPublicCodeSearchItem = {
+  readonly phase: import("../src/appointmentOperations").OperationPhase;
+  readonly step: string | null;
   readonly id: string;
   readonly publicCode: string;
   readonly status: string;
   readonly appointmentAt: string;
+  readonly hospitalAppointmentAt: string | null;
   readonly hospitalName: string;
   readonly departmentName: string;
   readonly patientName: string;
@@ -17,6 +20,7 @@ export type AppointmentPublicCodeSearchItem = {
   readonly managerName: string;
   readonly version: number;
   readonly paymentMethod: string;
+  readonly paymentStatus: string;
 };
 
 export type AppointmentPublicCodeLookup =

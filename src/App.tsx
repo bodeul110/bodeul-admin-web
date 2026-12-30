@@ -30,6 +30,9 @@ import {
 import { AdminAuthScreen } from "./components/AdminAuthScreen";
 import { AdminShell, type ManagerListLoadState, type MenuKey } from "./components/AdminShell";
 import { AppointmentPublicCodeSearchPanel } from "./components/AppointmentPublicCodeSearchPanel";
+import { AppointmentOperations } from "./components/AppointmentOperations";
+import { allOperations, type OperationQuery } from "./appointmentOperations";
+import { Icon } from "./components/Icon";
 import { AdminSecurityPanel } from "./components/AdminSecurityPanel";
 import { HospitalGuideApiPanel } from "./components/HospitalGuideApiPanel";
 import { ManagerApprovalList } from "./components/ManagerApprovalList";
@@ -472,6 +475,10 @@ function ManagerApproval({
 
 function App() {
   const [currentMenu, setCurrentMenu] = useState<MenuKey>("dashboard");
+  const [operationQuery, setOperationQuery] = useState(allOperations);
+  const [recent, setRecent] = useState(false);
+  const [processing, setProcessing] = useState(false);
+  const [detail, setDetail] = useState<{code: string; from: MenuKey} | null>(null);
   const [filter, setFilter] = useState(initialFilter);
   const [refreshedAt, setRefreshedAt] = useState("");
   const [isSigningIn, setIsSigningIn] = useState(false);
@@ -505,6 +512,10 @@ function App() {
     setManagerLoadError("");
     setManagerLoadState("idle");
     setFilter(initialFilter);
+    setOperationQuery(allOperations);
+    setRecent(false);
+    setProcessing(false);
+    setDetail(null);
     setRefreshedAt("");
     setCurrentMenu("dashboard");
   }, []);
@@ -778,6 +789,46 @@ function App() {
     );
   }
 
+  function canLeaveDetail() {
+    return !processing || window.confirm("처리 결과가 아직 확인되지 않았습니다. 이동하면 같은 요청으로 재시도할 수 없습니다. 화면을 나가시겠습니까?");
+  }
+
+  function navigate(menu: MenuKey) {
+    if (!canLeaveDetail()) return;
+    setProcessing(false);
+    setDetail(null);
+    setCurrentMenu(menu);
+    window.scrollTo(0, 0);
+  }
+
+  function openAppointment(code: string) {
+    setDetail({code, from: currentMenu});
+    setCurrentMenu("appointmentSearch");
+    window.scrollTo(0, 0);
+  }
+
+  function showOperations(query: OperationQuery) {
+    setOperationQuery(query);
+    navigate("appointmentSearch");
+  }
+
+  const overview = currentMenu === "dashboard";
+  const operations = canViewHospitalGuides && currentAdminUser && (overview || currentMenu === "appointmentSearch") && (
+    detail ? <div className="space-y-3">
+      <button type="button" className="inline-flex min-h-10 items-center gap-1 font-semibold text-blue-700"
+        onClick={() => navigate(detail.from)}>
+        <Icon name="chevron-left" size={16} />{detail.from === "dashboard" ? "대시보드로" : "목록으로"}
+      </button>
+      <AppointmentPublicCodeSearchPanel currentUser={currentAdminUser} dataBackend={dataBackend}
+        initialCode={detail.code} apiBaseUrl={apiBaseUrl} onProcessing={setProcessing} />
+    </div> : dataBackend === "api" ?
+      <AppointmentOperations key={currentMenu} user={currentAdminUser} overview={overview}
+        recent={recent} onRecent={setRecent}
+        query={operationQuery} onList={showOperations} onOpen={openAppointment}
+        onRefreshReviews={overview && canReviewManagers ? loadManagerReviews : undefined} />
+      : <p className="mb-5" role="status">현재 환경에서는 예약과 동행 목록을 조회할 수 없습니다.</p>
+  );
+
   return (
     <AdminShell
       adminName={adminName}
@@ -790,9 +841,12 @@ function App() {
       managerLoadState={managerLoadState}
       refreshedAt={refreshedAt}
       onRetryManagers={() => { void loadManagerReviews(); }}
-      onMenuChange={setCurrentMenu}
+      operations={operations}
+      viewingDetail={Boolean(detail)}
+      onCodeSearch={() => openAppointment("")}
+      onMenuChange={navigate}
       onLogout={() => {
-        void handleLogout();
+        if (canLeaveDetail()) void handleLogout();
       }}
     >
       {(currentMenu === "dashboard" || currentMenu === "approval") && canReviewManagers
@@ -810,13 +864,6 @@ function App() {
               window.scrollTo(0, 0);
             }
           }}
-        />
-      )}
-      {currentMenu === "appointmentSearch" && canViewHospitalGuides && (
-        <AppointmentPublicCodeSearchPanel
-          currentUser={currentAdminUser}
-          dataBackend={dataBackend}
-          apiBaseUrl={apiBaseUrl}
         />
       )}
       {currentMenu === "hospitalGuides" && canViewHospitalGuides && (
