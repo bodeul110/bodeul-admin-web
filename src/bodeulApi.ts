@@ -1,6 +1,7 @@
 import type { User as FirebaseUser } from "firebase/auth";
 
 import {createAdminApiHeaders} from "./adminApiHeaders";
+import {parseOperationPage, isOperationPhase, type OperationPhase, type OperationQuery} from "./appointmentOperations";
 import {getFirebaseAppCheckToken} from "./appCheck";
 import {clientEnv} from "./clientEnv";
 import {parseAdminPayment, type AdminPaymentPayload, type PaymentCommand} from "./adminPayment";
@@ -23,10 +24,13 @@ export type HospitalGuidesPayload = {
 };
 
 export type AppointmentPublicCodeSearchItem = {
+  readonly phase: OperationPhase;
+  readonly step: string | null;
   readonly id: string;
   readonly publicCode: string;
   readonly status: string;
   readonly appointmentAt: string;
+  readonly hospitalAppointmentAt: string | null;
   readonly hospitalName: string;
   readonly departmentName: string;
   readonly patientName: string;
@@ -35,6 +39,7 @@ export type AppointmentPublicCodeSearchItem = {
   readonly managerName: string;
   readonly version: number;
   readonly paymentMethod: string;
+  readonly paymentStatus: string;
 };
 
 export type AdminDetailRole = "SUPER_ADMIN" | "OPERATIONS" | "DEVELOPER";
@@ -188,10 +193,13 @@ export async function fetchAppointmentByPublicCode(
 
   const item = responseBody.item;
   return {
+    phase: isOperationPhase(item.phase) ? item.phase : "check",
+    step: readOptionalString(item.step).trim() || null,
     id: readRequiredAppointmentString(item.id, "id"),
     publicCode: readRequiredAppointmentString(item.publicCode, "publicCode"),
     status: readRequiredAppointmentString(item.status, "status"),
     appointmentAt: readRequiredAppointmentString(item.appointmentAt, "appointmentAt"),
+    hospitalAppointmentAt: readOptionalString(item.hospitalAppointmentAt).trim() || null,
     hospitalName: readRequiredAppointmentString(item.hospitalName, "hospitalName"),
     departmentName: readRequiredAppointmentString(item.departmentName, "departmentName"),
     patientName: readOptionalString(item.patientName),
@@ -200,6 +208,7 @@ export async function fetchAppointmentByPublicCode(
     managerName: readOptionalString(item.managerName),
     version: appointmentVersion(item.version),
     paymentMethod: readRequiredAppointmentString(item.paymentMethod, "paymentMethod"),
+    paymentStatus: readRequiredAppointmentString(item.paymentStatus, "paymentStatus"),
   };
 }
 
@@ -405,6 +414,12 @@ function paymentPayload(value: unknown): AdminPaymentPayload {
     throw new BodeulApiError("invalid_payment_payload", "결제 응답 형식이 올바르지 않습니다.");
   }
   return {payment: parseAdminPayment(value.payment), transitionsEnabled: value.transitionsEnabled};
+}
+
+export async function fetchAppointmentOperations(user: FirebaseUser, query: OperationQuery, signal: AbortSignal) {
+  const params = new URLSearchParams({filter: query.filter, day: query.day, page: String(query.page)});
+  return parseOperationPage(await authenticatedAdminJson(user,
+    `/admin/appointments/operations?${params}`, {method: "GET", signal}));
 }
 
 async function authenticatedAdminJson(

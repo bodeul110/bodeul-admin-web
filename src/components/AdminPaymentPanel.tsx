@@ -9,9 +9,10 @@ type Props = {
   appointmentRequestId: string;
   apiBaseUrl: string;
   onBusyChange: (busy: boolean) => void;
+  onChanged: () => Promise<void>;
 };
 
-export function AdminPaymentPanel({currentUser, appointmentRequestId, apiBaseUrl, onBusyChange}: Props) {
+export function AdminPaymentPanel({currentUser, appointmentRequestId, apiBaseUrl, onBusyChange, onChanged}: Props) {
   const [data, setData] = useState<AdminPaymentPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -35,18 +36,20 @@ export function AdminPaymentPanel({currentUser, appointmentRequestId, apiBaseUrl
 
   async function reload() {
     if (loading || submission.current || pending) return;
+    onBusyChange(true);
     setLoading(true);
     setError("");
     setMessage("");
     setData(null);
     try {
       setData(await fetchAdminPayment(currentUser, appointmentRequestId, apiBaseUrl));
+      await onChanged();
       setStale(false);
       setTarget("");
       setAmount("");
       setReason("");
     } catch (failure) { setError(errorMessage(failure)); }
-    finally { setLoading(false); }
+    finally { setLoading(false); onBusyChange(false); }
   }
 
   async function submit(event: FormEvent) {
@@ -70,16 +73,20 @@ export function AdminPaymentPanel({currentUser, appointmentRequestId, apiBaseUrl
     try {
       setData(await transitionAdminPayment(currentUser, appointmentRequestId, command, apiBaseUrl));
       setPending(null);
-      onBusyChange(false);
       setTarget("");
       setAmount("");
       setReason("");
       setMessage("상태 변경을 기록했습니다.");
+      // 결제 처리 성공 후 화면 갱신만 실패한 경우 같은 결제를 다시 제출하지 않는다.
+      try { await onChanged(); }
+      catch { setError("결제 상태는 기록됐습니다. 최신 정보를 확인하려면 예약 코드를 다시 검색해 주세요."); }
+      onBusyChange(false);
     } catch (failure) {
       const status = failure instanceof BodeulApiError ? failure.statusCode : null;
       // 전송 결과가 불명확할 때 작업 ID와 원문을 보존하여 중복 처리를 막는다.
       if (status !== null && status >= 400 && status < 500) {
         setPending(null);
+        if (status === 409) await onChanged();
         onBusyChange(false);
         setStale(true);
         setError(`${errorMessage(failure)} 최신 정보를 다시 조회해 주세요.`);
@@ -140,7 +147,7 @@ export function AdminPaymentPanel({currentUser, appointmentRequestId, apiBaseUrl
                 onChange={event => setAmount(event.target.value)} disabled={locked} className={inputClass} />
             </label>}
           </div>
-          <label className="block text-sm text-gray-700">처리 사유
+          <label className="block text-sm text-gray-700">처리 사유 (10~500자)
             <textarea value={reason} onChange={event => setReason(event.target.value)} minLength={10} maxLength={500}
               required rows={3} disabled={locked} className={inputClass} />
           </label>
@@ -183,7 +190,7 @@ function Field({label, value}: {label: string; value: string}) {
   return <div className="min-w-0"><dt className="text-xs text-gray-500">{label}</dt><dd className="mt-1 break-words text-gray-900">{value}</dd></div>;
 }
 function money(value: number | null) { return value === null ? "기록 없음" : `${value.toLocaleString("ko-KR")}원`; }
-function date(value: string | null) { return value ? new Date(value).toLocaleString("ko-KR") : "기록 없음"; }
+function date(value: string | null) { return value ? new Date(value).toLocaleString("ko-KR", {timeZone: "Asia/Seoul"}) : "기록 없음"; }
 function actor(role: string) { return ({ADMIN: "관리자", PATIENT: "환자", SYSTEM: "시스템"} as Record<string, string>)[role] || role; }
 function errorMessage(error: unknown) {
   return error instanceof BodeulApiError ? error.message : "결제 정보를 확인하지 못했습니다. 다시 시도해 주세요.";

@@ -4,8 +4,8 @@ import {Icon} from "./Icon";
 
 const tabs = {
   dashboard: ["대시보드", "홈", "layout-dashboard"],
+  appointmentSearch: ["예약·동행 관리", "예약", "calendar-days"],
   approval: ["매니저 승인", "심사", "users-round"],
-  appointmentSearch: ["예약 검색", "예약", "calendar-search"],
   hospitalGuides: ["병원 가이드", "병원", "hospital"],
   security: ["권한과 감사", "권한", "shield-check"],
 } as const;
@@ -25,12 +25,16 @@ type AdminShellProps = {
   onRetryManagers: () => void;
   onMenuChange: (menu: MenuKey) => void;
   onLogout: () => void;
+  operations?: ReactNode;
+  onCodeSearch: () => void;
+  viewingDetail: boolean;
   children: ReactNode;
 };
 
 export function AdminShell({
   adminName, adminRole, canReviewManagers, canViewHospitalGuides, canManageRoles, currentMenu,
   managerLoadError, managerLoadState, refreshedAt, onRetryManagers, onMenuChange, onLogout, children,
+  operations, onCodeSearch, viewingDetail,
 }: AdminShellProps) {
   const roleLabel = {
     SUPER_ADMIN: "최고 관리자", OPERATIONS: "운영 관리자", DEVELOPER: "개발 관리자",
@@ -43,9 +47,8 @@ export function AdminShell({
   const loading = managerLoadState === "loading" || managerLoadState === "idle";
 
   function navigate(key: MenuKey) {
-    if (key === currentMenu) return;
+    if (key === currentMenu && !viewingDetail) return;
     onMenuChange(key);
-    window.scrollTo(0, 0);
   }
 
   return (
@@ -79,10 +82,10 @@ export function AdminShell({
           </div>
         </aside>
         <main className="admin-content">
-          <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
+          <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
             <h1 className="text-xl font-bold sm:text-2xl">{tabs[currentMenu][0]}</h1>
             <div className="flex items-center gap-3">
-              {showReviews && <>
+              {showReviews && currentMenu === "approval" && <>
                 {managerLoadState === "ready" && refreshedAt &&
                   <span className="hidden text-xs tabular-nums text-gray-600 sm:inline">{refreshedAt} 기준</span>}
                 <button type="button" className="icon-button border border-gray-200 bg-white" disabled={loading}
@@ -90,12 +93,13 @@ export function AdminShell({
                   <Icon name="refresh-cw" size={16} className={loading ? "motion-safe:animate-spin" : ""} />
                 </button>
               </>}
-              {currentMenu === "dashboard" && canViewHospitalGuides && <button type="button"
-                className="primary-action" onClick={() => navigate("appointmentSearch")}>
-                <Icon name="search" size={16} />예약 검색
+              {(currentMenu === "dashboard" || currentMenu === "appointmentSearch") && !viewingDetail && canViewHospitalGuides && <button type="button"
+                className="primary-action max-sm:px-3" aria-label="예약 코드 검색" onClick={onCodeSearch}>
+                <Icon name="search" size={16} /><span className="hidden sm:inline">예약 코드 검색</span><span className="sm:hidden">코드 검색</span>
               </button>}
             </div>
           </header>
+          {operations}
           {showReviews && managerLoadState === "error" && (
             <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 p-4 text-red-800">
               <p>{managerLoadError}</p>
@@ -103,7 +107,7 @@ export function AdminShell({
             </div>
           )}
           {showReviews && loading && <p role="status" className="py-4 text-gray-600">심사 목록을 불러오는 중입니다.</p>}
-          {currentMenu === "dashboard" && !canReviewManagers && (
+          {currentMenu === "dashboard" && !canReviewManagers && !canViewHospitalGuides && (
             <div className="divide-y divide-gray-200 border-y border-gray-200">
               {(["appointmentSearch", "hospitalGuides", "security"] as const).filter(key => allowed[key]).map(key =>
                 <button type="button" key={key} onClick={() => navigate(key)}

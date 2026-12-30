@@ -118,6 +118,7 @@ Firebase ID token 검증 자체는 프로젝트 ID만으로 수행한다. 개발
 | --- | --- | --- |
 | `GET /admin/access-context` | 활성 세부 역할 | 현재 역할과 권한만 반환 |
 | `GET /admin/hospital-guides` | `SUPER_ADMIN`, `OPERATIONS` | 운영 데이터 조회, `DEVELOPER`는 거부 |
+| `GET /admin/appointments/operations` | `SUPER_ADMIN`, `OPERATIONS` | [예약·동행 목록](appointment-operations.md) 조회 감사, 반환 건수만 메타데이터에 기록 |
 | `GET/POST /admin/manager-reviews` | `SUPER_ADMIN`, `OPERATIONS` | 심사 변경 기록과 미전달 감사 outbox 최대 10건 재처리 |
 | `POST /admin/manager-reviews/{id}/documents/{key}` | `SUPER_ADMIN`, `OPERATIONS` | UTF-8 JSON 본문에 10자 이상 확인 사유를 담고 보호 파생본·단기 증거 발급 기록 |
 | `GET/PUT/DELETE /admin/role-assignments` | `SUPER_ADMIN` | 역할 변경·회수 기록 |

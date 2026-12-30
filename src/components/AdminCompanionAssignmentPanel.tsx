@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import type {User as FirebaseUser} from "firebase/auth";
 import {assignAdminManager, BodeulApiError, fetchAssignmentManagers, type AppointmentPublicCodeSearchItem} from "../bodeulApi";
-import {assignmentManagerLabel, canAssignManager, type AssignmentManagerPage} from "../adminAssignment";
+import {assignmentBlockReason, assignmentManagerLabel, formatAppointmentTime, type AssignmentManagerPage} from "../adminAssignment";
 
 type Props = {
   currentUser: FirebaseUser; item: AppointmentPublicCodeSearchItem; apiBaseUrl: string;
@@ -20,7 +20,8 @@ export function AdminCompanionAssignmentPanel({currentUser, item, apiBaseUrl, on
   const [message, setMessage] = useState("");
   const [completed, setCompleted] = useState(false);
   const submitting = useRef(false);
-  const assignable = canAssignManager(item);
+  const blockedReason = assignmentBlockReason(item);
+  const assignable = !blockedReason;
   const changed = query.trim() !== search.query;
 
   useEffect(() => {
@@ -39,7 +40,9 @@ export function AdminCompanionAssignmentPanel({currentUser, item, apiBaseUrl, on
     if (!manager || !assignable || changed || loading || locked || submitting.current) return;
     const confirmation = ["다음 예약에 매니저를 배정하시겠습니까?", item.publicCode,
       `환자: ${item.patientName || "이름 미등록"}`, `${item.hospitalName} · ${item.departmentName}`,
-      new Date(item.appointmentAt).toLocaleString("ko-KR"), `매니저: ${assignmentManagerLabel(manager)}`].join("\n");
+      `만남 시간 (한국 시간)  ${formatAppointmentTime(item.appointmentAt)}`,
+      `병원 예약 시간 (한국 시간)  ${formatAppointmentTime(item.hospitalAppointmentAt)}`,
+      `매니저: ${assignmentManagerLabel(manager)}`].join("\n");
     if (!window.confirm(confirmation)) return;
     submitting.current = true;
     setPosting(true);
@@ -65,7 +68,7 @@ export function AdminCompanionAssignmentPanel({currentUser, item, apiBaseUrl, on
   return <section className="max-w-3xl space-y-3 border-t border-gray-200 pt-4" aria-labelledby="assignment-title">
     <h2 id="assignment-title" className="text-sm font-semibold text-gray-900">매니저 배정</h2>
     {message && <p role="status" className={`text-sm ${completed ? "text-green-700" : "text-red-700"}`}>{message}</p>}
-    {!assignable ? <p className="text-sm text-gray-600">현재 예약은 신규 배정 대상이 아닙니다.</p> : <>
+    {!assignable ? (!completed && <p className="text-sm text-gray-600">{blockedReason}</p>) : <>
       <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
         event.preventDefault();
         if (posting || locked || loading) return;
@@ -83,7 +86,7 @@ export function AdminCompanionAssignmentPanel({currentUser, item, apiBaseUrl, on
       </form>
       {changed ? <p role="status" className="text-sm text-gray-600">검색어가 변경되었습니다. 다시 검색해 주세요.</p>
         : loading ? <p role="status" className="text-sm text-gray-600">매니저 조회 중</p> : <>
-        {!page.items.length ? <p className="text-sm text-gray-600">일치하는 매니저가 없습니다.</p> : <label className="block text-xs font-medium text-gray-700">배정 매니저 선택
+        {!page.items.length ? (!message && <p className="text-sm text-gray-600">일치하는 매니저가 없습니다.</p>) : <label className="block text-xs font-medium text-gray-700">배정 매니저 선택
           <select value={managerId} onChange={(event) => setManagerId(event.target.value)} disabled={posting || locked}
             className="mt-1 block h-10 w-full min-w-0 rounded-md border border-gray-300 bg-white px-3 text-sm">
             <option value="">선택 안 함</option>
