@@ -36,7 +36,7 @@ test("Firestore 사용자 문서 없이 서버가 허용한 관리자 세션을 
 });
 
 test("표시 이름이 없어도 서버 인가를 확인하며 개인정보 대신 기본 이름을 쓴다", async () => {
-  for (const displayName of [null, "", "   "]) {
+  for (const displayName of [null, "", "   ", "???", "？？", "\uFFFD"]) {
     const result = await resolveAdminSession(user(displayName), async () => ({
       ...context,
       role: "DEVELOPER",

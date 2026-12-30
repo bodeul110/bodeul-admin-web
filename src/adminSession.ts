@@ -14,8 +14,9 @@ export async function resolveAdminSession(
 ): Promise<AdminSessionResult> {
   // 관리자 인가는 서버의 PostgreSQL 역할 확인으로만 판정한다.
   const accessContext = await fetchAccessContext(user);
+  const displayName = user.displayName?.trim();
   return {
-    adminName: user.displayName?.trim() || "관리자",
+    adminName: displayName && !/^[?？\uFFFD\s]+$/u.test(displayName) ? displayName : "관리자",
     adminRole: accessContext.role,
     permissions: accessContext.permissions,
     breakGlassExpiresAt: accessContext.breakGlassExpiresAt,
