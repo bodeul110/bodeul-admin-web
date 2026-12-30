@@ -7,6 +7,8 @@ import type {CompanionAssignmentCommand} from "./admin-companion-assignments";
 import type {HospitalGuideItem} from "./admin-hospital-guides";
 import {operationPageParams, operationPageSql, operationPhaseSql, previewExpiredSql, stepTitleSql} from "./appointment-operations";
 import type {OperationPhase, OperationQuery} from "../src/appointmentOperations";
+import type {MemberQuery} from "../src/members";
+import {memberPageSql, memberHistorySql, memberPageParams, memberHistoryParams} from "./member-directory-sql";
 import type {
   AppointmentPublicCodeLookup,
   AppointmentPublicCodeSearchItem,
@@ -397,6 +399,16 @@ export async function transitionAdminPayment(
 export async function listAppointmentOperations(query: OperationQuery): Promise<unknown> {
   const {rows} = await getAdminPool().query<{result: unknown}>(operationPageSql, operationPageParams(query));
   return rows[0]?.result;
+}
+
+export async function readMemberPage(query: MemberQuery): Promise<unknown> {
+  const {rows} = await getAdminPool().query<{result: unknown}>(memberPageSql, memberPageParams(query));
+  return rows[0]?.result;
+}
+
+export async function readMemberHistory(key: string): Promise<unknown> {
+  const {rows} = await getAdminPool().query<{result: unknown}>(memberHistorySql, memberHistoryParams(key));
+  return rows[0]?.result ?? null;
 }
 
 function getAdminPool(): Pool {

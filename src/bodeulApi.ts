@@ -1,6 +1,7 @@
 import type { User as FirebaseUser } from "firebase/auth";
 
 import {createAdminApiHeaders} from "./adminApiHeaders";
+import {isMemberKey, parseMemberHistory, parseMemberPage, type MemberQuery} from "./members";
 import {parseOperationPage, isOperationPhase, type OperationPhase, type OperationQuery} from "./appointmentOperations";
 import {getFirebaseAppCheckToken} from "./appCheck";
 import {clientEnv} from "./clientEnv";
@@ -81,6 +82,7 @@ export type AdminAuditItem = {
 
 export type AdminManagerReviewItem = {
   readonly id: string;
+  readonly memberKey: string;
   readonly name: string;
   readonly maskedEmail: string;
   readonly maskedPhone: string;
@@ -416,6 +418,18 @@ function paymentPayload(value: unknown): AdminPaymentPayload {
   return {payment: parseAdminPayment(value.payment), transitionsEnabled: value.transitionsEnabled};
 }
 
+export async function fetchMembers(user: FirebaseUser, query: MemberQuery, signal: AbortSignal) {
+  return parseMemberPage(await authenticatedAdminJson(user, "/admin/members", {
+    method: "POST", body: JSON.stringify({view: "list", ...query}), signal,
+  }));
+}
+
+export async function fetchMemberHistory(user: FirebaseUser, key: string, signal: AbortSignal) {
+  return parseMemberHistory(await authenticatedAdminJson(user, "/admin/members", {
+    method: "POST", body: JSON.stringify({view: "history", key}), signal,
+  }), key);
+}
+
 export async function fetchAppointmentOperations(user: FirebaseUser, query: OperationQuery, signal: AbortSignal) {
   const params = new URLSearchParams({filter: query.filter, day: query.day, page: String(query.page)});
   return parseOperationPage(await authenticatedAdminJson(user,
@@ -563,6 +577,7 @@ function toAdminManagerReviewItem(value: unknown): AdminManagerReviewItem {
   return {
     id: readRequiredString(value.id, "id"),
     name: readRequiredString(value.name, "name"),
+    memberKey: isMemberKey(value.memberKey) ? value.memberKey : "",
     maskedEmail: readRequiredString(value.maskedEmail, "maskedEmail"),
     maskedPhone: readRequiredString(value.maskedPhone, "maskedPhone"),
     createdAt: typeof value.createdAt === "string" ? value.createdAt : "",

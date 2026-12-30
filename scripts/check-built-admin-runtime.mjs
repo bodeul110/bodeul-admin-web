@@ -41,6 +41,7 @@ try {
   const routes = [
     {method: "GET", path: "/admin/hospital-guides"},
     {method: "GET", path: "/admin/appointments/operations"},
+    {method: "POST", path: "/admin/members"},
     {method: "POST", path: "/admin/appointments/public-code"},
     {method: "GET", path: "/admin/companion-assignments/managers"},
     {method: "POST", path: "/admin/companion-assignments"},
