@@ -5,11 +5,12 @@ import {Icon} from "./Icon";
 const tabs = {
   dashboard: ["대시보드", "홈", "layout-dashboard"],
   appointmentSearch: ["예약·동행 관리", "예약", "calendar-days"],
-  approval: ["매니저 승인", "심사", "users-round"],
+  members: ["회원 관리", "회원", "users-round"],
   hospitalGuides: ["병원 가이드", "병원", "hospital"],
   security: ["권한과 감사", "권한", "shield-check"],
 } as const;
-export type MenuKey = keyof typeof tabs;
+const memberMenus = {members: "환자·보호자", managers: "매니저 관리", approval: "가입 심사"} as const;
+export type MenuKey = keyof typeof tabs | keyof typeof memberMenus;
 export type ManagerListLoadState = "idle" | "loading" | "ready" | "error";
 
 type AdminShellProps = {
@@ -21,6 +22,7 @@ type AdminShellProps = {
   currentMenu: MenuKey;
   managerLoadError: string;
   managerLoadState: ManagerListLoadState;
+  pendingReviews: number;
   refreshedAt: string;
   onRetryManagers: () => void;
   onMenuChange: (menu: MenuKey) => void;
@@ -34,17 +36,18 @@ type AdminShellProps = {
 export function AdminShell({
   adminName, adminRole, canReviewManagers, canViewHospitalGuides, canManageRoles, currentMenu,
   managerLoadError, managerLoadState, refreshedAt, onRetryManagers, onMenuChange, onLogout, children,
-  operations, onCodeSearch, viewingDetail,
+  operations, onCodeSearch, viewingDetail, pendingReviews,
 }: AdminShellProps) {
   const roleLabel = {
     SUPER_ADMIN: "최고 관리자", OPERATIONS: "운영 관리자", DEVELOPER: "개발 관리자",
   }[adminRole];
   const allowed = {
-    dashboard: true, approval: canReviewManagers, appointmentSearch: canViewHospitalGuides,
+    dashboard: true, members: canViewHospitalGuides || canReviewManagers, appointmentSearch: canViewHospitalGuides,
     hospitalGuides: canViewHospitalGuides, security: canManageRoles,
   };
   const showReviews = canReviewManagers && (currentMenu === "dashboard" || currentMenu === "approval");
   const loading = managerLoadState === "loading" || managerLoadState === "idle";
+  const active = currentMenu === "managers" || currentMenu === "approval" ? "members" : currentMenu;
 
   function navigate(key: MenuKey) {
     if (key === currentMenu && !viewingDetail) return;
@@ -61,10 +64,11 @@ export function AdminShell({
             <span className="text-xl font-bold">보들 <span className="text-sm font-medium text-gray-600">관리자</span></span>
           </div>
           <nav aria-label="관리 메뉴" className="admin-nav">
-            {(Object.keys(tabs) as MenuKey[]).filter((key) => allowed[key]).map((key) => {
+            {(Object.keys(tabs) as (keyof typeof tabs)[]).filter((key) => allowed[key]).map((key) => {
               const [label, shortLabel, icon] = tabs[key];
               return <button type="button" key={key} aria-label={label}
-                aria-current={key === currentMenu ? "page" : undefined} onClick={() => navigate(key)}>
+                aria-current={key === active ? "page" : undefined}
+                onClick={() => navigate(key === "members" && !canViewHospitalGuides ? "approval" : key)}>
                 <Icon name={icon} size={19} />
                 <span className="hidden sm:inline">{label}</span>
                 <span className="sm:hidden">{shortLabel}</span>
@@ -83,7 +87,7 @@ export function AdminShell({
         </aside>
         <main className="admin-content">
           <header className="mb-4 flex flex-wrap items-center justify-between gap-2">
-            <h1 className="text-xl font-bold sm:text-2xl">{tabs[currentMenu][0]}</h1>
+            <h1 className="text-xl font-bold sm:text-2xl">{tabs[active][0]}</h1>
             <div className="flex items-center gap-3">
               {showReviews && currentMenu === "approval" && <>
                 {managerLoadState === "ready" && refreshedAt &&
@@ -99,6 +103,18 @@ export function AdminShell({
               </button>}
             </div>
           </header>
+          {active === "members" && <nav aria-label="회원 관리 메뉴"
+            className="mb-5 flex w-full gap-1 rounded-lg bg-slate-200/65 p-1 sm:w-fit">
+            {(Object.keys(memberMenus) as (keyof typeof memberMenus)[])
+              .filter(key => key === "approval" ? canReviewManagers : canViewHospitalGuides)
+              .map(key => <button key={key} type="button" aria-label={memberMenus[key]}
+                aria-current={key === currentMenu ? "page" : undefined} onClick={() => navigate(key)}
+                className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-md px-1 text-xs font-semibold whitespace-nowrap text-slate-600 hover:text-blue-800 aria-[current=page]:bg-white aria-[current=page]:text-blue-700 aria-[current=page]:shadow-sm sm:px-5 sm:text-sm">
+                {memberMenus[key]}
+                {key === "approval" && managerLoadState === "ready" && pendingReviews > 0 &&
+                  <span title="검토 중" className="rounded-full bg-blue-600 px-1.5 text-xs leading-5 text-white">{pendingReviews}</span>}
+              </button>)}
+          </nav>}
           {operations}
           {showReviews && managerLoadState === "error" && (
             <div role="alert" className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-red-200 bg-red-50 p-4 text-red-800">

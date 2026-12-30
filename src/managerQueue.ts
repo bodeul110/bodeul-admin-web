@@ -1,10 +1,14 @@
+import {managerReviewReadOnlyReason} from "./managerReviewEligibility.ts";
+
 export const managerLabels = {
-  대기: "승인 대기", 검토중: "검토 중", 승인됨: "승인 완료", 반려: "반려",
+  대기: "미접수", 검토중: "검토 중", 승인됨: "승인 완료", 반려: "반려",
 } as const;
 export type ManagerStatus = keyof typeof managerLabels;
 export type ReviewGroup = "심사 준비" | "서류 미비";
 export type ManagerFilter = {
-  status: ManagerStatus | ReviewGroup | "전체";
+  status: ManagerStatus | "전체";
+  reviewGroup?: ReviewGroup;
+  memberId?: string;
   query: string;
   documents: "전체" | "요약" | "증빙" | "미제출" | "메모";
   sort: "심사" | "최신" | "과거" | "이름";
@@ -16,10 +20,12 @@ export const initialFilter: ManagerFilter = {
 };
 
 type Row = {
+  id: string;
   name: string;
   email: string;
   phone: string;
   status: ManagerStatus;
+  submissionRevision: string;
   joinedAt: number;
   documentSummary: string;
   reviewNote: string;
@@ -30,10 +36,21 @@ export function documentCount(manager: Row) {
   return Object.values(manager.documentFiles).filter((file) => file?.fullPath).length;
 }
 
-// 서류 제출 여부만 분류한다. 실제 승인에는 보호 미리보기와 담당자 확인이 필요하다.
+// 처리된 건은 상태로 표시하고, 대기·검토 중인 건은 상세 화면과 동일한 저장 제한을 먼저 안내한다.
+export function reviewRestriction(manager: Row): string {
+  if (manager.status === "승인됨" || manager.status === "반려") return "";
+  const reason = managerReviewReadOnlyReason(manager);
+  if (reason) return reason;
+  const count = documentCount(manager);
+  if (count === 0) return "자격 증빙이 없어 승인할 수 없습니다.";
+  if (count > 1) return "자격 증빙이 여러 건이라 승인할 수 없습니다.";
+  return "";
+}
+
+// 저장할 수 없는 미접수 건이나 제출 시각 누락 건은 서류가 남아 있어도 준비로 집계하지 않는다.
 function reviewGroup(manager: Row, count = documentCount(manager)): ReviewGroup | null {
   if (manager.status !== "대기" && manager.status !== "검토중") return null;
-  return manager.documentSummary.trim() && count === 1 ? "심사 준비" : "서류 미비";
+  return count === 1 && !managerReviewReadOnlyReason(manager) ? "심사 준비" : "서류 미비";
 }
 
 function priority(manager: Row) {
@@ -57,6 +74,8 @@ export function managerQueue<T extends Row>(managers: T[], filter: ManagerFilter
   const reviewGroups = {"심사 준비": 0, "서류 미비": 0};
   const documents = {전체: 0, 요약: 0, 증빙: 0, 미제출: 0, 메모: 0};
   const items = managers.filter((manager) => {
+    // 회원 목록에서 선택한 한 명만 연결한다. 이름이나 연락처로 대체 검색하지 않는다.
+    if (filter.memberId !== undefined && manager.id !== filter.memberId) return false;
     // 검색 범위는 이름과 서버가 마스킹한 연락처에 한정한다.
     if (query && !searchKey(manager.name).includes(query) && !searchKey(manager.email).includes(query)
       && (!phone || !searchKey(manager.phone).replace(/-/g, "").includes(phone))) return false;
@@ -67,19 +86,20 @@ export function managerQueue<T extends Row>(managers: T[], filter: ManagerFilter
       미제출: count === 0, 메모: Boolean(manager.reviewNote.trim()),
     };
     const group = reviewGroup(manager, count);
-    const matchesStatus = filter.status === "전체" || manager.status === filter.status || group === filter.status;
+    const matchesStatus = filter.status === "전체" || manager.status === filter.status;
+    const matchesGroup = !filter.reviewGroup || group === filter.reviewGroup;
     // 메뉴별 개수는 다른 필터를 유지한 채 해당 항목을 선택했을 때의 결과다.
-    if (flags[filter.documents]) {
+    if (flags[filter.documents] && matchesGroup) {
       statuses.전체++;
       statuses[manager.status]++;
-      if (group) reviewGroups[group]++;
     }
-    if (matchesStatus) {
+    if (flags[filter.documents] && matchesStatus && group) reviewGroups[group]++;
+    if (matchesStatus && matchesGroup) {
       for (const key of Object.keys(flags) as (keyof typeof flags)[]) {
         if (flags[key]) documents[key]++;
       }
     }
-    return matchesStatus && flags[filter.documents];
+    return matchesStatus && matchesGroup && flags[filter.documents];
   });
 
   items.sort((a, b) => {
