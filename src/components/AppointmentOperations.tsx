@@ -68,7 +68,7 @@ function OperationRows({items, onOpen, singleDay}: {
               </span>
               {item.step && <span className="text-xs text-slate-600">{item.step}</span>}
             </span>
-            <span className="operation-payment text-[13px] text-slate-700">{appointmentPaymentLabel(item.paymentStatus)}</span>
+            <span className="operation-payment text-[13px] text-slate-700">{appointmentPaymentLabel(item.paymentStatus, item.phase)}</span>
             <span className="operation-arrow flex justify-end text-slate-400 group-hover:text-blue-700">
               <span className="sr-only">예약 상세 보기</span><Icon name="chevron-right" size={17} />
             </span>

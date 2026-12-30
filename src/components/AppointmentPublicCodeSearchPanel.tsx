@@ -163,7 +163,7 @@ export function AppointmentPublicCodeSearchPanel({
             <ResultField label="환자" value={item.patientName || "-"} />
             <ResultField label="보호자" value={item.guardianName || "-"} />
             <ResultField label="결제 수단" value={paymentMethodLabel(item.paymentMethod)} />
-            <ResultField label="결제 상태" value={appointmentPaymentLabel(item.paymentStatus)} />
+            <ResultField label="결제 상태" value={appointmentPaymentLabel(item.paymentStatus, item.phase)} />
           </dl>
           {isPreviewPayment(item.paymentStatus) && (
             <p className="mx-4 mb-4 rounded-md bg-amber-50 px-3 py-2 text-sm text-amber-900">

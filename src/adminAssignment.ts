@@ -1,4 +1,5 @@
 import {PAYMENT_LABELS} from "./adminPayment.ts";
+import type {OperationPhase} from "./appointmentOperations.ts";
 
 export type AssignmentManager = {readonly id: string; readonly name: string; readonly email: string};
 export type AssignmentManagerPage = {readonly items: readonly AssignmentManager[]; readonly hasMore: boolean};
@@ -33,7 +34,11 @@ export function paymentMethodLabel(method: string): string {
   return methodLabels[method] || "결제 수단 확인 필요";
 }
 
-export function appointmentPaymentLabel(status: string): string {
+export function appointmentPaymentLabel(status: string, phase?: OperationPhase): string {
+  // 앱에서 취소해도 모의 결제의 마지막 상태는 원본에 남는다.
+  if (phase === "canceled" && (status === "PREVIEW_MATCHING" || status === "PREVIEW_DEPOSIT_DUE")) {
+    return "모의 결제 · 예약 취소";
+  }
   return paymentLabels[status] || (isPreviewPayment(status) ? "모의 결제" : "결제 상태 확인 필요");
 }
 
@@ -52,6 +57,7 @@ export function appointmentVersion(value: unknown): number {
 
 export function assignmentBlockReason(item: AssignmentInfo): string {
   if (item.paymentStatus === "PREVIEW_EXPIRED") return "모의 결제 기한이 지나 배정할 수 없습니다.";
+  if (item.status === "CANCELED") return "취소된 예약은 배정할 수 없습니다.";
   if (isPreviewPayment(item.paymentStatus)) return "모의 결제 예약은 앱에서 매칭하며 관리자가 직접 배정할 수 없습니다.";
   if (item.status !== "REQUESTED" || item.managerUserId) return "현재 예약은 신규 배정 대상이 아닙니다.";
   if (!Number.isSafeInteger(item.version) || item.version < 0) return "최신 예약 정보를 다시 조회해 주세요.";
