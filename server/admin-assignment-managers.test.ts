@@ -93,6 +93,17 @@ test("모의 결제는 실제 입금 처리와 관리자 배정에서 제외한�
   }
 });
 
+test("모의 매칭과 입금 대기 중 취소된 예약은 대기 문구를 남기지 않고 만료와 구분한다", () => {
+  for (const paymentStatus of ["PREVIEW_MATCHING", "PREVIEW_DEPOSIT_DUE"]) {
+    assert.equal(appointmentPaymentLabel(paymentStatus, "canceled"), "모의 결제 · 예약 취소");
+    assert.match(appointmentPaymentLabel(paymentStatus, "preview"), /대기/u);
+    assert.match(assignmentBlockReason({paymentStatus, paymentMethod: "BANK_TRANSFER",
+      status: "CANCELED", managerUserId: "", version: 1}), /취소된 예약/u);
+  }
+  assert.equal(appointmentPaymentLabel("PREVIEW_EXPIRED", "canceled"), "모의 결제 · 기한 만료");
+  assert.equal(appointmentPaymentLabel("REFUND_REQUESTED", "canceled"), "환불 요청");
+});
+
 test("예약 시간은 한국 표준시로 표시하고 미등록과 잘못된 값을 구분한다", () => {
   assert.match(formatAppointmentTime("2026-12-31T15:30:00.000Z"), /2027.*01.*01.*00:30/u);
   assert.equal(formatAppointmentTime(null), "미등록");
