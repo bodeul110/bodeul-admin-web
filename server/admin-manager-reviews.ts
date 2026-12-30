@@ -17,6 +17,7 @@ export type ManagerDocumentKey = "license" | "nursingLicense";
 
 export type AdminManagerReviewItem = {
   readonly id: string;
+  readonly memberKey?: string;
   readonly name: string;
   readonly maskedEmail: string;
   readonly maskedPhone: string;

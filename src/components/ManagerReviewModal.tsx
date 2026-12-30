@@ -1,6 +1,7 @@
 import {useState} from "react";
 import {AdminDialog} from "./AdminDialog";
 import {managerLabels, type ManagerStatus} from "../managerQueue";
+import {canPreviewManagerDocuments, managerReviewEligibility} from "../managerReviewEligibility";
 
 type ManagerDocumentKey = "license" | "nursingLicense";
 type ReviewStatus = "APPROVED" | "REJECTED";
@@ -23,6 +24,7 @@ type ManagerReviewModalProps = {
     phone: string;
     date: string;
     status: ManagerStatus;
+    submissionRevision: string;
     documentSummary: string;
     reviewNote: string;
   };
@@ -80,28 +82,52 @@ export function ManagerReviewModal({
   const activePreview = documentPreviews[activeDoc];
   const [loadedUrl, setLoadedUrl] = useState("");
   const [failedUrl, setFailedUrl] = useState("");
+  const [checkedUrl, setCheckedUrl] = useState("");
   const previewFailed = Boolean(failedUrl && failedUrl === activePreview.downloadUrl);
+  const imageDisplayed = Boolean(loadedUrl && loadedUrl === activePreview.downloadUrl)
+    && !previewFailed && isImageDocument(activePreview);
+  const showPreview = documents.length > 0 && canPreviewManagerDocuments(selectedManager);
+  // 같은 회원이 서류를 다시 제출해 미리보기가 바뀌면 이전 확인 표시를 재사용하지 않는다.
+  const currentDocumentChecked = imageDisplayed && checkedUrl === loadedUrl;
+  const eligibility = managerReviewEligibility(
+    selectedManager, documents.map(({key}) => documentPreviews[key]), allDocsChecked && currentDocumentChecked, rejectReason,
+  );
+  const readOnly = Boolean(eligibility.readOnlyReason);
+  const showChecklist = documents.length === 1;
+  const approvalHint = eligibility.canCheckDocument && !imageDisplayed
+    ? previewFailed || !isImageDocument(activePreview)
+      ? "보호 미리보기를 표시할 수 없어 승인할 수 없습니다."
+      : "이미지가 표시되면 제출 내용을 확인해 주세요."
+    : eligibility.approvalReason;
 
   return (
-    <AdminDialog wide title={`${selectedManager.name} · 서류 심사`} busy={isSubmitting} onClose={onClose}>
-      <div className="grid gap-6 p-5 lg:grid-cols-[220px_minmax(0,1fr)_260px]">
-        <section className="space-y-4">
+    <AdminDialog wide={showPreview || !readOnly}
+      title={`${selectedManager.name} · ${readOnly ? "서류 제출 내역" : "서류 심사"}`} busy={isSubmitting} onClose={onClose}>
+      <div className={`grid gap-6 p-5 ${showPreview && !readOnly ? "lg:grid-cols-[220px_minmax(0,1fr)_260px]"
+        : showPreview || !readOnly ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]" : ""}`}>
+        <section className="min-w-0 space-y-4 break-words">
           <div className="flex items-center justify-between">
             <h3 className="font-semibold">제출 정보</h3>
             <span className={`rounded-md px-2 py-1 text-xs font-semibold ${statusBadgeClass[selectedManager.status]}`}>
               {managerLabels[selectedManager.status]}
             </span>
           </div>
+          {readOnly && (
+            <div role="status" className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-sm leading-5 text-slate-700">
+              <p className="mb-1 font-semibold text-slate-900">조회 전용</p>
+              {eligibility.readOnlyReason}
+            </div>
+          )}
           <div className="space-y-2 text-xs text-gray-600">
             <p><span className="font-medium text-gray-800">이메일</span> {selectedManager.email || "-"}</p>
             <p><span className="font-medium text-gray-800">전화번호</span> {selectedManager.phone || "-"}</p>
             <p><span className="font-medium text-gray-800">가입일</span> {selectedManager.date || "-"}</p>
-            <p><span className="font-medium text-gray-800">제출 파일</span> {selectedManagerUploadedCount}/{totalDocumentCount}</p>
+            <p><span className="font-medium text-gray-800">자격 증빙</span> {selectedManagerMissingCount > 0 ? "미제출" : `${selectedManagerUploadedCount}건 제출`}</p>
           </div>
           <div className="border-t border-gray-200 pt-4 text-sm text-gray-700">
             <p className="mb-1 font-medium text-gray-900">제출 요약</p>
             <p className="whitespace-pre-wrap leading-5">
-              {selectedManager.documentSummary || "제출된 서류 요약이 없습니다."}
+              {hasDocumentSummary ? selectedManager.documentSummary : "제출된 서류 요약이 없습니다."}
             </p>
           </div>
           {selectedManager.reviewNote && (
@@ -112,10 +138,7 @@ export function ManagerReviewModal({
           )}
         </section>
 
-        <section className="min-w-0 space-y-3">
-          {selectedManagerMissingCount > 0 && (
-            <p className="bg-amber-50 p-3 text-amber-900">제출된 자격 증빙이 없습니다.</p>
-          )}
+        {showPreview && <section className="min-w-0 space-y-3">
           {documents.length > 1 && <div className="grid gap-3 sm:grid-cols-2">
             {documents.map((documentInfo) => {
               const preview = documentPreviews[documentInfo.key];
@@ -144,10 +167,10 @@ export function ManagerReviewModal({
             })}
           </div>}
 
-          {documents.length > 0 && <div>
+          <div>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
               <h3 className="font-semibold">{documentLabelMap[activeDoc]} 보호 미리보기</h3>
-              <span role="status" className={`rounded-md px-2 py-1 text-xs ${previewBadgeClass[activePreview.status]}`}>
+              <span role="status" className={`rounded-md px-2 py-1 text-xs ${previewBadgeClass[previewFailed ? "error" : activePreview.status]}`}>
                 {previewFailed ? "표시 실패" : previewBadgeLabel[activePreview.status]}
               </span>
             </div>
@@ -215,12 +238,14 @@ export function ManagerReviewModal({
                 </p>
               </div>
             )}
-          </div>}
-        </section>
+          </div>
+        </section>}
 
-        <section className="space-y-4">
-          <h3 className="font-semibold">검토 체크리스트 <span className="text-blue-700">{checkedCount}/{totalDocumentCount}</span></h3>
-          <div className="space-y-2">
+        {!readOnly && <section className="min-w-0 space-y-4">
+          <h3 className="font-semibold">심사 처리 {showChecklist && (
+            <span className="text-blue-700">{currentDocumentChecked ? checkedCount : 0}/{totalDocumentCount} 확인</span>
+          )}</h3>
+          {showChecklist && <div className="space-y-2">
             {documents.map((documentInfo) => (
               <label
                 key={documentInfo.key}
@@ -228,11 +253,14 @@ export function ManagerReviewModal({
               >
                 <input
                   type="checkbox"
-                  disabled={isSubmitting || documentPreviews[documentInfo.key].status !== "ready"
-                    || !documentPreviews[documentInfo.key].evidenceToken || !loadedUrl
-                    || loadedUrl !== documentPreviews[documentInfo.key].downloadUrl || previewFailed}
-                  checked={docStatus[documentInfo.key] === "확인 완료"}
-                  onChange={() => onToggleDocStatus(documentInfo.key)}
+                  disabled={isSubmitting || !eligibility.canCheckDocument || !imageDisplayed
+                    || loadedUrl !== documentPreviews[documentInfo.key].downloadUrl}
+                  checked={currentDocumentChecked && docStatus[documentInfo.key] === "확인 완료"}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setCheckedUrl(checked ? loadedUrl : "");
+                    if (checked !== (docStatus[documentInfo.key] === "확인 완료")) onToggleDocStatus(documentInfo.key);
+                  }}
                   className="mt-0.5 h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-600"
                 />
                 <div>
@@ -241,7 +269,11 @@ export function ManagerReviewModal({
                 </div>
               </label>
             ))}
-          </div>
+          </div>}
+          <p role="status" id="approval-help" className={`rounded-lg px-3 py-2 text-xs leading-5 ${approvalHint
+            ? "bg-amber-50 text-amber-900" : "bg-emerald-50 text-emerald-800"}`}>
+            {approvalHint || "증빙 확인을 마쳤습니다. 최종 승인할 수 있습니다."}
+          </p>
 
           <div>
             <label htmlFor="review-note" className="mb-1.5 block font-medium text-gray-700">
@@ -249,6 +281,7 @@ export function ManagerReviewModal({
             </label>
             <textarea
               id="review-note"
+              aria-describedby="rejection-help"
               maxLength={500}
               disabled={isSubmitting}
               value={rejectReason}
@@ -257,19 +290,18 @@ export function ManagerReviewModal({
               placeholder="예: 자격 증빙 내용이 선명하지 않아 다시 제출해 주세요."
               className="w-full rounded-lg border border-gray-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-600"
             />
-          </div>
-
-          {!hasDocumentSummary && (
-            <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-              매니저가 제출한 서류 요약이 없어 현재 상태에서는 승인 또는 반려를 저장할 수 없습니다.
+            <div id="rejection-help" className="mt-1 flex justify-between gap-2 text-xs text-gray-600">
+              <span>{eligibility.rejectionReason}</span>
+              <span className="shrink-0 tabular-nums">{rejectReason.trim().length}/500자</span>
             </div>
-          )}
+          </div>
 
           <div className="grid gap-2 sm:grid-cols-2">
             <button
               type="button"
               onClick={() => void onSaveReview("REJECTED")}
-              disabled={isSubmitting || !hasDocumentSummary || !rejectReason.trim()}
+              aria-describedby="rejection-help"
+              disabled={isSubmitting || Boolean(eligibility.rejectionReason)}
               className="rounded-lg bg-red-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:bg-red-300"
             >
               반려
@@ -277,17 +309,14 @@ export function ManagerReviewModal({
             <button
               type="button"
               onClick={() => void onSaveReview("APPROVED")}
-              disabled={isSubmitting || !allDocsChecked || !hasDocumentSummary || previewFailed}
+              aria-describedby="approval-help"
+              disabled={isSubmitting || Boolean(eligibility.approvalReason)}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-blue-300"
             >
               최종 승인
             </button>
           </div>
-
-          <p className="text-[11px] leading-5 text-gray-500">
-            승인 전에는 현재 자격 증빙의 보호 미리보기와 제출 요약을 함께 확인하세요. 요약이 없으면 심사 결과를 저장하지 않습니다.
-          </p>
-        </section>
+        </section>}
       </div>
     </AdminDialog>
   );

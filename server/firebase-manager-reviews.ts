@@ -1,6 +1,7 @@
 import "server-only";
 
 import {createHash} from "node:crypto";
+import {memberKeyForUid} from "./member-directory";
 import {FieldValue, getFirestore, Timestamp, type DocumentData, type Firestore} from "firebase-admin/firestore";
 import {getStorage} from "firebase-admin/storage";
 
@@ -394,6 +395,7 @@ function toManagerReviewItem(id: string, data: DocumentData): AdminManagerReview
     : "PENDING";
   return {
     id,
+    memberKey: memberKeyForUid(id),
     name: maskName(readText(data.name) || "이름 없음"),
     maskedEmail: maskEmail(readText(data.email)),
     maskedPhone: maskPhone(readText(data.phone)),

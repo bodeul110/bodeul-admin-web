@@ -39,6 +39,9 @@ import { ManagerApprovalList } from "./components/ManagerApprovalList";
 import { AccessReasonDialog } from "./components/AdminDialog";
 import { documentCount, initialFilter, type ManagerFilter, type ManagerStatus } from "./managerQueue";
 import { ManagerReviewModal } from "./components/ManagerReviewModal";
+import {MemberDirectory} from "./components/MemberDirectory";
+import {defaultDirectoryFilter} from "./members";
+import {canPreviewManagerDocuments, managerReviewEligibility} from "./managerReviewEligibility";
 import { useAdminIdleSession } from "./hooks/useAdminIdleSession";
 import { useManagerDocumentPreviews } from "./hooks/useManagerDocumentPreviews";
 
@@ -69,6 +72,7 @@ type DocumentPreview = StoredManagerDocumentFile & {
 
 type Manager = {
   id: string;
+  memberKey: string;
   name: string;
   email: string;
   phone: string;
@@ -148,6 +152,7 @@ function toManager(item: AdminManagerReviewItem): Manager {
   });
   return {
     id: item.id,
+    memberKey: item.memberKey,
     name: item.name,
     email: item.maskedEmail,
     phone: item.maskedPhone,
@@ -251,12 +256,12 @@ function ManagerApproval({
     [managers, selectedManagerId],
   );
   const documentKeys = useMemo<ManagerDocumentKey[]>(
-    () => selectedManager
+    () => selectedManager && canPreviewManagerDocuments(selectedManager) && documentAccessReason.length >= 10
       ? DOCUMENTS
         .filter((documentInfo) => Boolean(selectedManager.documentFiles[documentInfo.key]?.fullPath))
         .map((documentInfo) => documentInfo.key)
       : [],
-    [selectedManager],
+    [selectedManager, documentAccessReason],
   );
   const createIdlePreviewState = useCallback(
     () => buildPreviewState("idle"),
@@ -277,7 +282,7 @@ function ManagerApproval({
       resolveDocumentPreview(currentUser, manager, key, documentAccessReason),
     [currentUser, documentAccessReason],
   );
-  const getManagerKey = useCallback((manager: Manager) => manager.id, []);
+  const getManagerKey = useCallback((manager: Manager) => JSON.stringify([manager.id, manager.submissionRevision]), []);
   const {previews: documentPreviews, clearPreviews} = useManagerDocumentPreviews({
     selectedManager,
     documentKeys,
@@ -324,8 +329,14 @@ function ManagerApproval({
   const selectedManagerUploadedCount = selectedManager ? documentCount(selectedManager) : 0;
   const selectedManagerMissingCount = Math.max(0, REQUIRED_DOCUMENT_COUNT - selectedManagerUploadedCount);
 
-  function openManagerReview(manager: Manager, accessReason: string) {
-    if (isSubmitting || accessReason.length < 10 || accessReason.length > 500) return;
+  function openManagerReview(manager: Manager, accessReason = "") {
+    if (isSubmitting) return;
+    // 목록에 있는 요약만 볼 때는 증빙을 요청하거나 조회 사유를 수집하지 않는다.
+    if (canPreviewManagerDocuments(manager) && documentCount(manager) > 0 &&
+        (accessReason.length < 10 || accessReason.length > 500)) {
+      setRequestedManager(manager);
+      return;
+    }
     setRequestedManager(null);
     setDocumentAccessReason(accessReason);
     setSelectedManagerId(manager.id);
@@ -367,28 +378,15 @@ function ManagerApproval({
       return;
     }
 
+    const previews = selectedDocuments.map(doc => documentPreviews[doc.key]);
+    const eligibility = managerReviewEligibility(selectedManager, previews, allDocsChecked, rejectReason);
+    const reason = nextStatus === "APPROVED" ? eligibility.approvalReason : eligibility.rejectionReason;
+    if (reason) {
+      window.alert(reason);
+      return;
+    }
     const reviewNote = nextStatus === "REJECTED" ? rejectReason.trim() : "";
-    if (!selectedManager.documentSummary.trim()) {
-      window.alert("매니저가 제출한 서류 요약이 없어 심사 결과를 저장할 수 없습니다.");
-      return;
-    }
-    if (nextStatus === "APPROVED" && !allDocsChecked) {
-      window.alert("확인할 체크리스트를 모두 완료해 주세요.");
-      return;
-    }
-    const documentEvidenceTokens = selectedDocuments.map(
-      (documentInfo) => documentPreviews[documentInfo.key].evidenceToken,
-    );
-    if (nextStatus === "APPROVED"
-        && (documentEvidenceTokens.length !== REQUIRED_DOCUMENT_COUNT
-          || documentEvidenceTokens.some((token) => !token))) {
-      window.alert("승인 전에 현재 자격 증빙의 보호 미리보기를 다시 확인해 주세요.");
-      return;
-    }
-    if (nextStatus === "REJECTED" && !reviewNote) {
-      window.alert("반려 사유를 입력해 주세요.");
-      return;
-    }
+    const documentEvidenceTokens = previews.map(preview => preview.evidenceToken);
 
     const actionLabel = nextStatus === "APPROVED" ? "승인" : "반려";
     const ok = window.confirm(`"${selectedManager.name}" 요청을 ${actionLabel}하시겠습니까?`);
@@ -417,8 +415,8 @@ function ManagerApproval({
       );
       resetModalState();
     } catch (error) {
-      console.error("Manager review save failed:", error);
-      window.alert("심사 결과를 저장하지 못했습니다.");
+      window.alert(error instanceof BodeulApiError ? error.message : "심사 결과를 저장하지 못했습니다.");
+      if (error instanceof BodeulApiError && error.statusCode === 409) await onRefresh();
     } finally {
       setIsSubmitting(false);
     }
@@ -431,7 +429,7 @@ function ManagerApproval({
         filter={filter}
         onFilter={onFilter}
         overview={overview}
-        onOpenManagerReview={setRequestedManager}
+        onOpenManagerReview={manager => openManagerReview(manager)}
         getUploadedDocumentLabels={getUploadedDocumentLabels}
       />
       {requestedManager && (
@@ -480,6 +478,10 @@ function App() {
   const [processing, setProcessing] = useState(false);
   const [detail, setDetail] = useState<{code: string; from: MenuKey} | null>(null);
   const [filter, setFilter] = useState(initialFilter);
+  const [memberFilters, setMemberFilters] = useState(() => ({
+    people: defaultDirectoryFilter("people"), managers: defaultDirectoryFilter("managers"),
+  }));
+  const [selectedMemberKey, setSelectedMemberKey] = useState("");
   const [refreshedAt, setRefreshedAt] = useState("");
   const [isSigningIn, setIsSigningIn] = useState(false);
   const [currentAdminUser, setCurrentAdminUser] = useState<FirebaseUser | null>(null);
@@ -512,6 +514,8 @@ function App() {
     setManagerLoadError("");
     setManagerLoadState("idle");
     setFilter(initialFilter);
+    setMemberFilters({people: defaultDirectoryFilter("people"), managers: defaultDirectoryFilter("managers")});
+    setSelectedMemberKey("");
     setOperationQuery(allOperations);
     setRecent(false);
     setProcessing(false);
@@ -795,6 +799,8 @@ function App() {
 
   function navigate(menu: MenuKey) {
     if (!canLeaveDetail()) return;
+    if (menu !== detail?.from) setSelectedMemberKey("");
+    if (menu === "approval" && filter.memberId) setFilter(initialFilter);
     setProcessing(false);
     setDetail(null);
     setCurrentMenu(menu);
@@ -813,11 +819,13 @@ function App() {
   }
 
   const overview = currentMenu === "dashboard";
+  const memberGroup = currentMenu === "managers" ? "managers" : "people";
   const operations = canViewHospitalGuides && currentAdminUser && (overview || currentMenu === "appointmentSearch") && (
     detail ? <div className="space-y-3">
       <button type="button" className="inline-flex min-h-10 items-center gap-1 font-semibold text-blue-700"
         onClick={() => navigate(detail.from)}>
-        <Icon name="chevron-left" size={16} />{detail.from === "dashboard" ? "대시보드로" : "목록으로"}
+        <Icon name="chevron-left" size={16} />{detail.from === "dashboard" ? "대시보드로"
+          : detail.from === "members" || detail.from === "managers" ? "회원 정보로" : "목록으로"}
       </button>
       <AppointmentPublicCodeSearchPanel currentUser={currentAdminUser} dataBackend={dataBackend}
         initialCode={detail.code} apiBaseUrl={apiBaseUrl} onProcessing={setProcessing} />
@@ -839,6 +847,7 @@ function App() {
       currentMenu={currentMenu}
       managerLoadError={managerLoadError}
       managerLoadState={managerLoadState}
+      pendingReviews={managerSnapshot.filter(manager => manager.status === "검토중").length}
       refreshedAt={refreshedAt}
       onRetryManagers={() => { void loadManagerReviews(); }}
       operations={operations}
@@ -849,6 +858,18 @@ function App() {
         if (canLeaveDetail()) void handleLogout();
       }}
     >
+      {(currentMenu === "members" || currentMenu === "managers") && canViewHospitalGuides && currentAdminUser &&
+        (dataBackend === "api" ?
+          <MemberDirectory key={memberGroup} group={memberGroup} user={currentAdminUser}
+            filter={memberFilters[memberGroup]} onFilter={value => setMemberFilters(prev => ({...prev, [memberGroup]: value}))}
+            selectedKey={selectedMemberKey} onSelect={setSelectedMemberKey} onAppointment={openAppointment}
+            reviews={managerSnapshot} reviewState={canReviewManagers ? managerLoadState : undefined}
+            onRefreshReviews={loadManagerReviews}
+            onReview={id => {
+              navigate("approval");
+              setFilter({...initialFilter, memberId: id});
+            }} />
+        : <p role="status">현재 환경에서는 회원 목록을 조회할 수 없습니다.</p>)}
       {(currentMenu === "dashboard" || currentMenu === "approval") && canReviewManagers
         && managerLoadState === "ready" && currentAdminUser && (
         <ManagerApproval

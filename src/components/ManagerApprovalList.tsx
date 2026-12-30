@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import {initialFilter, managerQueue, managerLabels, pageOf,
+import {initialFilter, managerQueue, managerLabels, pageOf, reviewRestriction,
   type ManagerFilter, type ManagerStatus} from "../managerQueue";
 import {Icon} from "./Icon";
 
@@ -11,6 +11,7 @@ type ManagerListItem = {
   date: string;
   joinedAt: number;
   status: ManagerStatus;
+  submissionRevision: string;
   documentSummary: string;
   reviewNote: string;
   documentFiles: Record<string, {fullPath: string} | undefined>;
@@ -26,6 +27,7 @@ type Props<T extends ManagerListItem> = {
 };
 
 const statuses = Object.keys(managerLabels) as ManagerStatus[];
+const groups = ["심사 준비", "서류 미비"] as const;
 const statusIcons = {
   대기: "clock-3", 검토중: "clipboard-list", 승인됨: "circle-check-big", 반려: "circle-x",
 } as const;
@@ -49,18 +51,18 @@ export function ManagerApprovalList<T extends ManagerListItem>({
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-x-3">
           <h2 className="text-base font-semibold" id="manager-summary">매니저 심사</h2>
-          <span className="text-xs text-slate-600">대기·검토 중 {counts.대기 + counts.검토중}명</span>
+          <span className="text-xs text-slate-600">미접수 {counts.대기}명 · 검토 중 {counts.검토중}명</span>
         </div>
         <button type="button" className="inline-flex min-h-10 shrink-0 items-center gap-1 text-sm font-semibold text-blue-700 hover:underline"
           onClick={() => onFilter(initialFilter)}>전체 목록<Icon name="arrow-right" size={16} /></button>
       </div>
       <div className="grid grid-cols-2 gap-2 sm:gap-3">
-        {(["심사 준비", "서류 미비"] as const).map(group => (
-          <button type="button" key={group} onClick={() => onFilter({...initialFilter, status: group})}
+        {groups.map(group => (
+          <button type="button" key={group} onClick={() => onFilter({...initialFilter, reviewGroup: group})}
             className="group flex flex-col items-start justify-between gap-1.5 rounded-lg bg-slate-50 px-3 py-2.5 text-left transition hover:bg-blue-50 sm:flex-row sm:items-center sm:px-4">
             <span className="flex flex-col gap-0.5">
               <span className="text-sm font-semibold text-slate-900">{group}</span>
-              <span className="text-xs text-slate-600">{group === "심사 준비" ? "요약·증빙 제출" : "요약 또는 증빙 미비"}</span>
+              <span className="text-xs text-slate-600">{group === "심사 준비" ? "접수 완료·요약 및 증빙 제출" : "미접수·제출 정보 누락 포함"}</span>
             </span>
             <span className="flex w-full items-center justify-between gap-1 text-sm font-semibold tabular-nums sm:w-auto">
               <span className={group === "심사 준비" ? "text-blue-700" : "text-amber-800"}>{reviewGroups[group]}명</span>
@@ -96,6 +98,26 @@ export function ManagerApprovalList<T extends ManagerListItem>({
         </button>
       ))}
     </div>
+    <div className="flex flex-wrap items-center gap-2">
+      <div role="group" aria-label="미접수·검토 중 서류 분류" className="flex flex-wrap items-center gap-2">
+        <span className="w-full text-xs font-medium text-slate-600 sm:mr-1 sm:w-auto">미접수·검토 중</span>
+        {groups.map(group => {
+          const selected = filter.reviewGroup === group;
+          return <button type="button" key={group} aria-pressed={selected}
+            onClick={() => change({reviewGroup: selected ? undefined : group})}
+            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 text-sm font-medium text-slate-700 hover:border-blue-400 aria-pressed:border-blue-600 aria-pressed:bg-blue-50 aria-pressed:text-blue-800">
+            {group}<span className="font-semibold tabular-nums">{reviewGroups[group]}명</span>
+            {selected && <Icon name="x" size={15} />}
+          </button>;
+        })}
+      </div>
+      {filter.memberId !== undefined && (
+        <button type="button" aria-label="선택한 매니저 필터 해제" onClick={() => change({memberId: undefined})}
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg bg-blue-50 px-3 text-sm font-semibold text-blue-800 hover:bg-blue-100">
+          선택한 매니저<Icon name="x" size={15} />
+        </button>
+      )}
+    </div>
     <div className="grid grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)_40px] items-center gap-2 sm:grid-cols-[minmax(0,1fr)_auto_auto_40px]">
       <div className="relative col-span-full min-w-0 sm:col-span-1">
         <Icon name="search" className="absolute top-3 left-3 text-gray-500" size={16} />
@@ -124,15 +146,7 @@ export function ManagerApprovalList<T extends ManagerListItem>({
         onClick={() => onFilter(initialFilter)}><Icon name="rotate-ccw" size={16} /></button>
     </div>
     <p id="manager-search-tip" className="-mt-3 text-xs text-slate-600">화면에 보이는 이름·이메일 일부 또는 전화번호 끝 4자리로 검색하세요.</p>
-    <div className="flex flex-wrap items-center gap-2">
-      {(filter.status === "심사 준비" || filter.status === "서류 미비") && (
-        <button type="button" aria-label={`${filter.status} 필터 해제`} onClick={() => change({status: "전체"})}
-          className="inline-flex min-h-9 items-center gap-2 rounded-lg bg-blue-50 px-3 text-sm font-medium text-blue-800 hover:bg-blue-100">
-          대기·검토 중 · {filter.status}<Icon name="x" size={15} />
-        </button>
-      )}
-      <p role="status" className="text-sm text-gray-600">검색 결과 <strong className="text-gray-900">{items.length}명</strong></p>
-    </div>
+    <p role="status" className="text-sm text-gray-600">검색 결과 <strong className="text-gray-900">{items.length}명</strong></p>
     {page.items.length === 0 ? (
       <Empty>{!managers.length ? "등록된 매니저가 없습니다." : <>
           <p>조건에 맞는 매니저가 없습니다.</p>
@@ -147,14 +161,16 @@ export function ManagerApprovalList<T extends ManagerListItem>({
         </tr></thead>
         <tbody>{page.items.map(manager => {
           const docs = getUploadedDocumentLabels(manager);
+          const restriction = reviewRestriction(manager);
           return <tr key={manager.id}>
             <td>
               <p className="font-semibold">{manager.name || "이름 미등록"}</p>
-              <p className="mt-1 text-xs text-gray-600">{manager.email || "-"}</p>
+              <p className="mt-1 text-xs break-all text-gray-600">{manager.email || "-"}</p>
               <p className="mt-0.5 text-xs text-gray-600">{manager.phone || "-"}</p>
             </td>
             <td>
               <p className="line-clamp-2 text-gray-700">{manager.documentSummary.trim() || "요약 미제출"}</p>
+              {restriction && <p className="mt-1 text-xs font-medium leading-5 text-amber-800">{restriction}</p>}
               <p className="mt-1 text-xs text-gray-600">가입일 {manager.date || "-"}
                 {manager.reviewNote.trim() && <span className="ml-2 text-amber-800">검토 메모 있음</span>}
               </p>

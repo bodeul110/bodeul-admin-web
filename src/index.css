@@ -99,6 +99,27 @@
   .review-list th { padding-block: 12px; background: #f0f3f8; font-size: 13px; color: #465369; }
   .review-list td { border-top: 1px solid #e7ebf1; }
   .review-list tbody tr:is(:hover, :focus-within) { background-color: #f7faff; }
+  .member-list { container-type: inline-size; }
+  .member-head, .member-row {
+    display: grid;
+    grid-template-columns: minmax(100px, 1fr) minmax(155px, 1.5fr) minmax(140px, 1.2fr) minmax(98px, 1fr) 18px;
+    align-items: center;
+    gap: 12px;
+    width: 100%;
+    padding: 14px 18px;
+    text-align: left;
+  }
+  .member-head { padding-block: 11px; color: #475569; font-size: 13px; font-weight: 600; background: #f5f7fa; }
+  .member-row:is(:hover,:focus-visible) { background: #f7faff; outline-offset: -2px; }
+  .member-date-label { display: none; }
+  @container (max-width: 665px) {
+    .member-head { display: none; }
+    .member-row { grid-template-columns: minmax(0, 1.25fr) minmax(100px, 1fr) 16px; gap: 10px 6px; padding: 14px; }
+    .member-activity { grid-area: 1 / 2; text-align: right; }
+    .member-date { text-align: right; font-size: 12px; }
+    .member-date-label { display: inline; }
+    .member-arrow { grid-area: 1 / 3 / 3 / 4; }
+  }
   .operation-rows { container-type: inline-size; }
   .operation-head, .operation-row {
     display: grid;
