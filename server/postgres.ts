@@ -1,6 +1,8 @@
 import "server-only";
 
 import {Pool, type PoolConfig} from "pg";
+import type {PreviewDependencies} from "./preview-requests.ts";
+import type {RequestRow} from "../src/previewRequests.ts";
 
 import type {AdminDetailRole, AppUserIdentity, AppUserRole} from "./admin-auth";
 import type {CompanionAssignmentCommand} from "./admin-companion-assignments";
@@ -82,6 +84,37 @@ export async function findAppUserByFirebaseUid(firebaseUid: string): Promise<App
       }
     : null;
 }
+
+export const listPreviewRequests: PreviewDependencies["list"] = async (admin, queue, page) => {
+  const {rows} = await getAdminPool().query<{
+    key: string; role: RequestRow["role"]; kind: RequestRow["kind"]; version: string; date: Date; total: string;
+  }>(
+    `select member_key as key, member_role as role, kind, version::text, submitted_at as date, total
+       from bodeul.list_preview_member_requests($1::uuid,$2::text,$3::integer)`, [admin, queue, page],
+  );
+  return {items: rows.map(({key, role, kind, version, date}) =>
+    ({key, role, kind, version, date: toTimestampString(date), answered: false})),
+    more: Number(rows[0]?.total) > page * 25};
+};
+
+export async function inspectPendingQualification(admin: string, key: string, kind: string, version: string) {
+  const {rows} = await getAdminPool().query<{pixels: Buffer | null}>(
+    "select bodeul.inspect_pending_qualification($1::uuid,$2::text,$3::text,$4::bigint) as pixels",
+    [admin, key, kind, version],
+  );
+  return rows[0]?.pixels ?? null;
+}
+
+export const reviewPendingQualification: PreviewDependencies["review"] = async (admin, request) => {
+  const {rows} = await getAdminPool().query<{changed: boolean}>(
+    `select bodeul.review_preview_qualification($1::uuid,id,$3::text,$4::bigint,$5::text,$6::text) as changed
+       from bodeul.app_users where role='MANAGER'
+       and encode(sha256(convert_to('bodeul-member:' || firebase_uid,'UTF8')),'hex')=$2::text`,
+    [admin, request.key, request.kind, request.version,
+      request.reason === "CHECKED" ? "APPROVED" : "REJECTED", request.reason],
+  );
+  return rows.length === 1 && rows[0].changed;
+};
 
 export type AdminAuditCommand = {
   readonly actorAdminUserId: string;

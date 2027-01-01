@@ -40,6 +40,8 @@ import { AccessReasonDialog } from "./components/AdminDialog";
 import { documentCount, initialFilter, type ManagerFilter, type ManagerStatus } from "./managerQueue";
 import { ManagerReviewModal } from "./components/ManagerReviewModal";
 import {MemberDirectory} from "./components/MemberDirectory";
+import {PreviewRequestsPanel} from "./components/PreviewRequestsPanel";
+import {clientEnv} from "./clientEnv";
 import {defaultDirectoryFilter} from "./members";
 import {canPreviewManagerDocuments, managerReviewEligibility} from "./managerReviewEligibility";
 import { useAdminIdleSession } from "./hooks/useAdminIdleSession";
@@ -858,6 +860,8 @@ function App() {
         if (canLeaveDetail()) void handleLogout();
       }}
     >
+      {currentMenu === "requests" && clientEnv.previewRequestDesk && canReviewManagers && canViewHospitalGuides
+        && currentAdminUser && <PreviewRequestsPanel key={currentAdminUser.uid} user={currentAdminUser} />}
       {(currentMenu === "members" || currentMenu === "managers") && canViewHospitalGuides && currentAdminUser &&
         (dataBackend === "api" ?
           <MemberDirectory key={memberGroup} group={memberGroup} user={currentAdminUser}

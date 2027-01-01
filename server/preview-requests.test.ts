@@ -1,0 +1,131 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import sharp from "sharp";
+import type {AdminAuditCommand} from "./postgres.ts";
+import {qualificationImage, supportImage} from "./preview-request-images.ts";
+import {handlePreviewRequests, type PreviewDependencies} from "./preview-requests.ts";
+import {parseRequestResult, type RequestRow} from "../src/previewRequests.ts";
+
+const dev = {
+  VERCEL: "1", VERCEL_ENV: "preview", VERCEL_GIT_COMMIT_REF: "dev",
+  FIREBASE_PROJECT_ID: "bodeul-dev", NEXT_PUBLIC_FIREBASE_PROJECT_ID: "bodeul-dev",
+  NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID: "533563500316", NEXT_PUBLIC_FIREBASE_APP_ID: "1:533563500316:web:test",
+  NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET: "bodeul-dev.firebasestorage.app",
+  ADMIN_DATABASE_URL: "postgresql://bodeul_admin_service:test@db.parpdzttloacinyvhwmx.supabase.co:5432/postgres",
+  MANAGER_LIST_AUTH_MODE: "vercel-oidc", PREVIEW_SUPPORT_READ_ENABLED: "true",
+};
+const row: RequestRow = {key: "a".repeat(64), role: "MANAGER", kind: "CARE", version: "10000000000000001",
+  date: "2026-11-02T02:00:00Z", answered: false};
+const list = {view: "list", queue: "QUALIFICATION", page: 1} as const;
+const inspect = {view: "inspect", queue: "QUALIFICATION", key: row.key, version: row.version, kind: "CARE"} as const;
+const review = {...inspect, view: "review", reason: "CHECKED"} as const;
+const support = {view: "inspect", queue: "CLIENT", key: "c".repeat(20), version: "1893045798999211000",
+  reason: "접수된 사진의 오표기 확인"} as const;
+
+function fixture() {
+  const audits: AdminAuditCommand[] = [];
+  const calls: string[] = [];
+  const deps: PreviewDependencies = {
+    mode: "enforce", allowedAppIds: new Set(["admin-web"]), mfaMode: "enforce",
+    async verifyIdToken() { return {uid: "admin-uid", mfaVerified: true}; },
+    async verifyAppCheckToken() { return {status: "valid", identity: {appId: "admin-web"}}; },
+    recordVerdict() {},
+    async findAppUserByFirebaseUid() {
+      return {id: "reviewer", role: "ADMIN", adminRole: "OPERATIONS", breakGlassExpiresAt: null};
+    },
+    async recordAdminAccessAudit(entry) { audits.push(entry); return "ok"; },
+    async list(admin) { calls.push(admin); return {items: [row], more: true}; },
+    async inspect(admin, args) { calls.push(admin, args.version); return "data:image/png;base64,AAAA"; },
+    async review(admin, args) { calls.push(admin, args.version, args.reason); return true; },
+    async listSupport(queue, after) { calls.push(queue, after ?? "start"); return {items: [], more: false}; },
+    async readSupport(input) {
+      calls.push(input.key);
+      return {view: "inspect", title: "문의", body: "비공개 본문", response: "", invalidPhoto: false, image: ""};
+    },
+  };
+  return {audits, calls, deps, send: (command: unknown, env: Partial<typeof dev> = {}) =>
+    handlePreviewRequests("Bearer test-token", "test-check", command, deps, {...dev, ...env})};
+}
+
+test("개발 브랜치와 배포 리소스가 다르면 자료를 읽지 않는다", async () => {
+  const {send, calls} = fixture();
+  for (const env of [{VERCEL: "0"}, {VERCEL_ENV: "production"}, {VERCEL_GIT_COMMIT_REF: "feature"},
+    {FIREBASE_PROJECT_ID: "other"}, {ADMIN_DATABASE_URL: ""}]) assert.equal((await send(list, env)).status, 404);
+  assert.deepEqual(calls, []);
+});
+
+test("MFA·App Check·상세 역할을 검사하고 개발자 거부를 감사한다", async () => {
+  const {send, calls, audits, deps} = fixture();
+  assert.notEqual((await handlePreviewRequests("Bearer test", null, inspect, deps, dev)).status, 200);
+  const missingMfa = {...deps, verifyIdToken: async () => ({uid: "uid"})};
+  assert.equal((await handlePreviewRequests("Bearer test", "check", review, missingMfa, dev)).status, 401);
+  const forbidden: PreviewDependencies = {...deps,
+    async findAppUserByFirebaseUid() { return {id: "dev", role: "ADMIN", adminRole: "DEVELOPER", breakGlassExpiresAt: null}; }};
+  assert.equal((await handlePreviewRequests("Bearer test", "check", review, forbidden, dev)).status, 403);
+  assert.equal(audits.at(-1)?.outcome, "DENIED");
+  assert.deepEqual(calls, []);
+  assert.equal((await send(list)).status, 200);
+});
+
+test("원문 없이 목록을 받고 버전·검토자·처리 사유를 그대로 전달한다", async () => {
+  const {send, calls, deps} = fixture();
+  const page = parseRequestResult((await send(list)).body, list);
+  assert.deepEqual(page, {view: "list", items: [row], more: true, support: true});
+  assert.equal(parseRequestResult((await send(inspect)).body, inspect).view, "inspect");
+  assert.equal((await send(review)).status, 200);
+  assert.deepEqual(calls, ["reviewer", "reviewer", row.version, "reviewer", row.version, "CHECKED"]);
+  deps.review = async () => false;
+  deps.inspect = async () => null;
+  assert.equal((await send(review)).status, 409);
+  assert.equal((await send(inspect)).status, 409);
+});
+
+test("임의 경로와 사유, 탈퇴 처리, 유효하지 않은 버전은 DB에 전달하지 않는다", async () => {
+  const {send, calls} = fixture();
+  for (const value of [{...review, reason: "toString"}, {...review, kind: "other"}, {...review, version: 1},
+    {...inspect, queue: "WITHDRAWAL"}, {...inspect, admin: "any"}, {...inspect, version: "9223372036854775808"},
+    {...list, page: 0}, {...support, key: "../inquiry"}, {...support, reason: "짧음"},
+    {...list, queue: "MANAGER", page: 2}, {...list, after: "c".repeat(20)}]) {
+    assert.equal((await send(value)).status, 400);
+  }
+  assert.deepEqual(calls, []);
+});
+
+test("문의는 별도 읽기 설정과 사유가 필요하고 감사 실패 시 원문이 전달되지 않는다", async () => {
+  const {send, calls, deps, audits} = fixture();
+  for (const env of [{PREVIEW_SUPPORT_READ_ENABLED: "false"}, {MANAGER_LIST_AUTH_MODE: "legacy"}]) {
+    assert.equal((await send(support, env)).status, 404);
+  }
+  assert.deepEqual(calls, []);
+  assert.equal((await send({...list, queue: "MANAGER", page: 2, after: support.key})).status, 200);
+  assert.deepEqual(calls, ["MANAGER", support.key]);
+  assert.equal((await send(support)).status, 200);
+  assert.equal(audits.at(-1)?.action, "RAW_VIEW");
+  assert.equal(audits.at(-1)?.reason, support.reason);
+  assert.doesNotMatch(JSON.stringify(audits), /비공개 본문/u);
+  deps.recordAdminAccessAudit = async () => { throw new Error("테스트 실패"); };
+  const response = await send(support);
+  assert.equal(response.status, 503);
+  assert.doesNotMatch(JSON.stringify(response), /비공개 본문|테스트 실패/u);
+});
+
+test("Android의 RGB565 색과 크기를 복원하고 JPEG는 축소본만 메타데이터 없이 다시 인코딩한다", async () => {
+  const raw = Buffer.alloc(32768);
+  raw.writeUInt16LE(0xf800);
+  raw.writeUInt16LE(0x001f, 2);
+  const png = await qualificationImage(raw);
+  const rgb = await sharp(Buffer.from(png.split(",")[1], "base64")).raw().toBuffer();
+  assert.deepEqual(Array.from(rgb.subarray(0, 6)), [255, 0, 0, 0, 0, 255]);
+  await assert.rejects(() => qualificationImage(Buffer.alloc(40)));
+  const generate = (width: number) => sharp({create: {width, height: 120, channels: 3, background: "#0072ff"}})
+    .withMetadata({orientation: 6}).jpeg().toBuffer();
+  for (const value of [await generate(769), raw, Buffer.alloc(100000), Buffer.from([255,216,255,217])]) {
+    assert.deepEqual(await supportImage(value), {invalidPhoto: true, image: ""});
+  }
+  assert.equal((await supportImage(null)).invalidPhoto, false);
+  const {image} = await supportImage(await generate(300));
+  const meta = await sharp(Buffer.from(image.split(",")[1], "base64")).metadata();
+  assert.deepEqual([meta.width, meta.height, meta.exif, meta.orientation], [120, 300, undefined, undefined]);
+  assert.throws(() => parseRequestResult({view: "inspect", title: "", body: "", response: "", image: "https://example.com/photo",
+    invalidPhoto: false}, support));
+});

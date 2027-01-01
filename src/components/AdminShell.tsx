@@ -1,6 +1,7 @@
 import type {ReactNode} from "react";
 import {AdminEnvironmentBanner} from "./AdminEnvironmentBanner";
 import {Icon} from "./Icon";
+import {clientEnv} from "../clientEnv";
 
 const tabs = {
   dashboard: ["대시보드", "홈", "layout-dashboard"],
@@ -9,7 +10,7 @@ const tabs = {
   hospitalGuides: ["병원 가이드", "병원", "hospital"],
   security: ["권한과 감사", "권한", "shield-check"],
 } as const;
-const memberMenus = {members: "환자·보호자", managers: "매니저 관리", approval: "가입 심사"} as const;
+const memberMenus = {members: "환자·보호자", managers: "매니저 관리", approval: "가입 심사", requests: "요청 검수"} as const;
 export type MenuKey = keyof typeof tabs | keyof typeof memberMenus;
 export type ManagerListLoadState = "idle" | "loading" | "ready" | "error";
 
@@ -46,8 +47,10 @@ export function AdminShell({
     hospitalGuides: canViewHospitalGuides, security: canManageRoles,
   };
   const showReviews = canReviewManagers && (currentMenu === "dashboard" || currentMenu === "approval");
+  const showRequests = clientEnv.previewRequestDesk && canReviewManagers && canViewHospitalGuides;
   const loading = managerLoadState === "loading" || managerLoadState === "idle";
-  const active = currentMenu === "managers" || currentMenu === "approval" ? "members" : currentMenu;
+  const active = currentMenu === "managers" || currentMenu === "approval" || currentMenu === "requests"
+    ? "members" : currentMenu;
 
   function navigate(key: MenuKey) {
     if (key === currentMenu && !viewingDetail) return;
@@ -104,9 +107,11 @@ export function AdminShell({
             </div>
           </header>
           {active === "members" && <nav aria-label="회원 관리 메뉴"
-            className="mb-5 flex w-full gap-1 rounded-lg bg-slate-200/65 p-1 sm:w-fit">
+            className={`mb-5 w-full gap-1 rounded-lg bg-slate-200/65 p-1 sm:w-fit ${showRequests
+              ? "grid grid-cols-2 sm:flex" : "flex flex-wrap"}`}>
             {(Object.keys(memberMenus) as (keyof typeof memberMenus)[])
-              .filter(key => key === "approval" ? canReviewManagers : canViewHospitalGuides)
+              .filter(key => key === "requests" ? showRequests
+                : key === "approval" ? canReviewManagers : canViewHospitalGuides)
               .map(key => <button key={key} type="button" aria-label={memberMenus[key]}
                 aria-current={key === currentMenu ? "page" : undefined} onClick={() => navigate(key)}
                 className="flex min-h-10 flex-1 items-center justify-center gap-1.5 rounded-md px-1 text-xs font-semibold whitespace-nowrap text-slate-600 hover:text-blue-800 aria-[current=page]:bg-white aria-[current=page]:text-blue-700 aria-[current=page]:shadow-sm sm:px-5 sm:text-sm">
