@@ -1,4 +1,5 @@
 import type { User as FirebaseUser } from "firebase/auth";
+import {parseRequestResult, type PreviewCommand} from "./previewRequests";
 
 import {createAdminApiHeaders} from "./adminApiHeaders";
 import {isMemberKey, parseMemberHistory, parseMemberPage, type MemberQuery} from "./members";
@@ -416,6 +417,12 @@ function paymentPayload(value: unknown): AdminPaymentPayload {
     throw new BodeulApiError("invalid_payment_payload", "결제 응답 형식이 올바르지 않습니다.");
   }
   return {payment: parseAdminPayment(value.payment), transitionsEnabled: value.transitionsEnabled};
+}
+
+export async function fetchPreviewRequest(user: FirebaseUser, command: PreviewCommand, signal: AbortSignal) {
+  return parseRequestResult(await authenticatedAdminJson(user, "/admin/preview-requests", {
+    method: "POST", body: JSON.stringify(command), signal,
+  }, ""), command);
 }
 
 export async function fetchMembers(user: FirebaseUser, query: MemberQuery, signal: AbortSignal) {

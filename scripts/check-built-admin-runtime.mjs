@@ -88,7 +88,15 @@ try {
       process.stdout.write(`통과: ${label}\n`);
     }
   }
-  process.stdout.write(`빌드된 관리자 서버의 인증 경계 ${routes.length * identities.length}건 통과. 계정·DB 연결 및 정상 App Check token 검증은 수행하지 않았습니다.\n`);
+  const desk = await fetch(`http://127.0.0.1:${port}/admin/preview-requests`, {
+    method: "POST", headers: {"content-type": "application/json"}, redirect: "error",
+    body: JSON.stringify({view: "list", queue: "QUALIFICATION", page: 1}),
+    signal: AbortSignal.any([deadline.signal, AbortSignal.timeout(10_000)]),
+  });
+  assert.equal(desk.status, 404, "개발 배포 밖에서 검수 경로가 닫히지 않았습니다.");
+  assert.match(desk.headers.get("cache-control") ?? "", /(?:^|,)\s*no-store\s*(?:,|$)/iu);
+  assert.deepEqual(await desk.json(), {error: "preview_request_error", message: "개발 검수 환경에서만 사용할 수 있습니다."});
+  process.stdout.write(`빌드된 관리자 서버의 인증 경계 ${routes.length * identities.length}건과 개발 검수 격리 통과. 계정·DB 연결 및 정상 App Check token 검증은 수행하지 않았습니다.\n`);
 } catch (error) {
   process.exitCode = 1;
   process.stderr.write(`관리자 런타임 검증 실패: ${error instanceof Error ? error.message : "알 수 없는 오류"}\n`);
