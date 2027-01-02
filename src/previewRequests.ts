@@ -19,7 +19,7 @@ export type RequestRow = {
   version: string;
   answered: boolean;
 };
-export type RequestPage = {view: "list"; items: RequestRow[]; more: boolean; support: boolean};
+export type RequestPage = {view: "list"; items: RequestRow[]; more: boolean; support: boolean; omitted?: true};
 export type RequestDetail = {view: "inspect"; image: string; title: string; body: string; response: string; invalidPhoto: boolean};
 export type RequestResult = RequestPage | RequestDetail | {view: "review"};
 export type PreviewCommand =
@@ -54,6 +54,7 @@ export function parseRequestResult(value: unknown, command: PreviewCommand): Req
     if (result.view === "review") return {view: "review"};
     if (result.view === "list" && Array.isArray(result.items) && result.items.length <= 25
       && result.items.every(item => validRow(item, command.queue))
+      && (result.omitted === undefined || (isSupport(command.queue) && result.omitted === true))
       && typeof result.more === "boolean" && typeof result.support === "boolean") return result;
     if (result.view === "inspect" && typeof result.image === "string" && result.image.length <= 550000
       && (result.image === "" || /^data:image\/(?:png|jpeg);base64,[A-Za-z0-9+/]+=*$/u.test(result.image))

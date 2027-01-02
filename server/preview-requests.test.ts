@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import sharp from "sharp";
+import {Timestamp} from "firebase-admin/firestore";
 import type {AdminAuditCommand} from "./postgres.ts";
 import {qualificationImage, supportImage} from "./preview-request-images.ts";
+import {collectSupportPage} from "./preview-support-page.ts";
 import {handlePreviewRequests, type PreviewDependencies} from "./preview-requests.ts";
 import {parseRequestResult, type RequestRow} from "../src/previewRequests.ts";
 
@@ -107,6 +109,57 @@ test("문의는 별도 읽기 설정과 사유가 필요하고 감사 실패 시
   const response = await send(support);
   assert.equal(response.status, 503);
   assert.doesNotMatch(JSON.stringify(response), /비공개 본문|테스트 실패/u);
+});
+
+function inquiry(n: number, fields: Record<string, unknown> = {}) {
+  const updateTime = new Timestamp(1800000000, 123456000);
+  const values: Record<string, unknown> = {userRole: "PATIENT", status: "RECEIVED", createdAt: updateTime, ...fields};
+  return {id: String(n).padStart(20, "0"), updateTime, get(field: unknown) {
+    assert.ok(field === "userRole" || field === "status" || field === "createdAt");
+    return values[field];
+  }};
+}
+
+test("이전 형식과 정상 문의가 섞여도 마지막 표시 문서부터 중복·누락 없이 이어진다", async () => {
+  const current = Array.from({length: 27}, (_, i) => inquiry(i, i === 26 ? {status: "ANSWERED"} : {}));
+  const docs = [inquiry(31, {status: "UNKNOWN"}), ...current.slice(0, 24),
+    {...inquiry(32), id: "old-id"}, current[24], inquiry(33, {createdAt: 23}),
+    inquiry(34, {userRole: "MANAGER"}), ...current.slice(25)];
+  const {send, deps} = fixture();
+  deps.listSupport = async (queue, after) => {
+    let index = after ? docs.findIndex(doc => doc.id === after) + 1 : 0;
+    return collectSupportPage(queue, async limit => {
+      const result = docs.slice(index, index + limit);
+      index += result.length;
+      return result;
+    });
+  };
+  const request = {...list, queue: "CLIENT"} as const;
+  const first = parseRequestResult((await send(request)).body, request);
+  assert.ok(first.view === "list" && first.more && first.omitted && first.items.length === 25);
+  assert.equal(first.items[0].version, "1800000000123456000");
+  assert.doesNotMatch(JSON.stringify(first), /old-id|UNKNOWN/u);
+  const next = {...request, page: 2, after: first.items.at(-1)!.key};
+  const second = parseRequestResult((await send(next)).body, next);
+  assert.ok(second.view === "list" && !second.more && second.omitted && second.items.length === 2);
+  assert.equal(second.items.at(-1)?.answered, true);
+  assert.deepEqual([...first.items, ...second.items].map(item => item.key), current.map(doc => doc.id));
+  assert.throws(() => parseRequestResult({...first, omitted: "true"}, request));
+  assert.throws(() => parseRequestResult({view: "list", items: [], more: false, support: true, omitted: true}, list));
+});
+
+test("표시할 수 없는 문서만 연속되어도 요청당 읽기를 제한하고 빈 접수함과 구분한다", async () => {
+  let reads = 0;
+  const page = await collectSupportPage("MANAGER", async limit => {
+    reads += limit;
+    return Array.from({length: limit}, (_, i) => inquiry(i, {createdAt: null}));
+  });
+  assert.equal(reads, 104);
+  assert.deepEqual(page, {items: [], more: false, omitted: true});
+  assert.deepEqual(await collectSupportPage("MANAGER", async () => []), {items: [], more: false, omitted: false});
+  const result = await collectSupportPage("MANAGER", async () => [inquiry(72, {userRole: undefined})]);
+  assert.equal(result.items[0].role, "MANAGER");
+  await assert.rejects(collectSupportPage("CLIENT", async () => { throw new Error("합성 조회 오류"); }));
 });
 
 test("Android의 RGB565 색과 크기를 복원하고 JPEG는 축소본만 메타데이터 없이 다시 인코딩한다", async () => {

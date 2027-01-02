@@ -70,7 +70,11 @@ export function PreviewRequestsPanel({user}: {user: User}) {
         <span className="text-xs text-slate-600">{queue === "WITHDRAWAL" ? "접수 내역 · 계정 유지"
           : queue === "QUALIFICATION" ? "검토 대기 · 가입 심사와 별도" : "최근 접수순 · 읽기 전용"}</span>
       </div>
-      {!result.items.length && <p className="py-10 text-center text-sm text-slate-500">표시할 요청이 없습니다.</p>}
+      {result.omitted && <p role="status" className="py-3 text-sm text-amber-900">
+        {result.items.length ? "형식을 확인할 수 없는 문의는 목록에서 제외했습니다."
+          : "조회 범위에 표시할 수 없는 문의가 있습니다. 이전 문의의 형식을 확인해 주세요."}
+      </p>}
+      {!result.items.length && !result.omitted && <p className="py-10 text-center text-sm text-slate-500">표시할 요청이 없습니다.</p>}
       <ul className="divide-y divide-slate-200">
         {result.items.map(item => <li key={item.key + item.kind} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-4 text-sm">
           <div className="min-w-0 flex-1 sm:grid sm:grid-cols-[1fr_1fr_1.25fr] sm:items-center sm:gap-2">

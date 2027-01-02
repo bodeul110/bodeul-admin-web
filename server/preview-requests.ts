@@ -6,7 +6,7 @@ import {decisions, isSupport, proofs, queues, validRow, validVersion, type Previ
 
 type Environment = Readonly<Record<string, string | undefined>>;
 type Inspect = Extract<PreviewCommand, {view: "inspect"; queue: "QUALIFICATION"}>;
-type Items = {items: RequestRow[]; more: boolean};
+type Items = {items: RequestRow[]; more: boolean; omitted?: boolean};
 type Review = Extract<PreviewCommand, {view: "review"}>;
 type Support = Extract<PreviewCommand, {view: "inspect"; queue: "CLIENT" | "MANAGER"}>;
 
@@ -79,7 +79,8 @@ export async function handlePreviewRequests(authorization: string | null, appChe
       const {items, more} = result;
       if (items.length > 25 || !items.every(item => validRow(item, queue))) throw new Error("잘못된 검수 목록");
       if (isSupport(queue)) await audit("ALLOWED", undefined, queue);
-      return {status: 200, body: {view: "list", items, more, support}};
+      const skipped = isSupport(queue) && result.omitted === true;
+      return {status: 200, body: {view: "list", items, more, support, ...(skipped && {omitted: true})}};
     }
     if (request.view === "review") {
       const ok = await deps.review(admin, request);
