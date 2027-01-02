@@ -5,7 +5,8 @@ import {supportImage} from "./preview-request-images.ts";
 import type {PreviewDependencies} from "./preview-requests.ts";
 import {collectSupportPage, supportSummary} from "./preview-support-page.ts";
 
-const collections = {CLIENT: "clientSupportRequests", MANAGER: "supportInquiries"};
+import {inboxes as collections} from "./preview-support-update.ts";
+
 const summaryFields = ["userRole", "status", "createdAt"];
 
 export const listSupport: PreviewDependencies["listSupport"] = (queue, after) =>
@@ -35,13 +36,17 @@ export const readSupport: PreviewDependencies["readSupport"] = request =>
   withFirebaseManagerListFirestore(async db => {
     const ref = db.collection(collections[request.queue]).doc(request.key);
     const [doc] = await db.getAll(ref, {
-      fieldMask: [...summaryFields, "title", "body", "responseText", "previewPhotoJpeg"],
+      fieldMask: [...summaryFields, "title", "body", "responseText", "previewPhotoJpeg",
+        "respondedAt", "respondedByName", "userId", "managerUserId"],
     });
     if (!doc.exists) return null;
     const row = supportSummary(request.queue, doc);
     if (!row || row.version !== request.version) return null;
+    const owner = doc.get(request.queue === "CLIENT" ? "userId" : "managerUserId");
+    const pending = !row.answered && typeof owner === "string" && !!owner.trim()
+      && doc.get("responseText") === "" && doc.get("respondedByName") === "" && doc.get("respondedAt") === 0;
     return {
-      view: "inspect", title: field(doc.get("title"), 500), body: field(doc.get("body"), 10000),
+      pending, view: "inspect", title: field(doc.get("title"), 500), body: field(doc.get("body"), 10000),
       response: row.answered ? field(doc.get("responseText"), 10000) : "",
       ...await supportImage(doc.get("previewPhotoJpeg")),
     };

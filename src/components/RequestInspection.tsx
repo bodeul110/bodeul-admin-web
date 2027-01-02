@@ -1,7 +1,7 @@
 import {useEffect, useRef, useState} from "react";
 import type {User} from "firebase/auth";
 import {BodeulApiError, fetchPreviewRequest} from "../bodeulApi";
-import {decisions, isSupport, proofs, type Decision, type PreviewCommand, type Proof,
+import {decisions, isSupport, proofs, validAnswer, type Decision, type PreviewCommand, type Proof,
   type Queue, type RequestDetail, type RequestRow} from "../previewRequests";
 import {AdminDialog} from "./AdminDialog";
 
@@ -18,6 +18,9 @@ export function RequestInspection({user, item, queue, onClose, onRefresh}: Props
   const [command, setCommand] = useState<PreviewCommand | null>(() => queue === "QUALIFICATION"
     ? {view: "inspect", queue, kind: item.kind as Proof, version: item.version, key: item.key} : null);
   const [detail, setDetail] = useState<RequestDetail | null>(null);
+  const [answer, setAnswer] = useState("");
+  const [sendError, setSendError] = useState("");
+  const [stale, setStale] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const [decision, setDecision] = useState<Decision | "">("");
   const [failure, setFailure] = useState("");
@@ -39,6 +42,31 @@ export function RequestInspection({user, item, queue, onClose, onRefresh}: Props
   }, [user, command]);
 
   useEffect(() => () => saving.current?.abort(), []);
+
+  async function reply() {
+    if (!isSupport(queue) || !detail?.receipt || saving.current || stale || !validAnswer(answer)) return;
+    const controller = new AbortController();
+    saving.current = controller;
+    setBusy(true);
+    setSendError("");
+    try {
+      await fetchPreviewRequest(user, {view: "reply", queue, key: item.key, version: item.version,
+        receipt: detail.receipt, answer: answer.trim()}, controller.signal);
+      if (!controller.signal.aborted) onRefresh("답변을 등록했습니다.");
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      if (error instanceof BodeulApiError && (error.statusCode === 401 || error.statusCode === 403)) {
+        setDetail(null);
+        setAnswer("");
+        setFailure("접근 권한을 다시 확인해 주세요.");
+      } else {
+        setStale(error instanceof BodeulApiError && error.statusCode === 409);
+        setSendError(error instanceof BodeulApiError ? error.message : "전송 여부를 목록에서 확인해 주세요.");
+      }
+      saving.current = null;
+      setBusy(false);
+    }
+  }
 
   async function review() {
     if (queue !== "QUALIFICATION" || !decision || saving.current || !loaded || !detail?.image || failure) return;
@@ -89,7 +117,31 @@ export function RequestInspection({user, item, queue, onClose, onRefresh}: Props
           <h3 className="font-semibold">답변</h3>
           <p className="mt-1 whitespace-pre-wrap break-all">{detail.response}</p>
         </div>}
-        {queue === "QUALIFICATION" && <>
+        {isSupport(queue) && !item.answered && !detail.response && detail.receipt &&
+        <form className="space-y-2 border-t border-slate-200 pt-4" onSubmit={event => {
+          event.preventDefault();
+          void reply();
+        }}>
+          <div className="flex items-center justify-between">
+            <label htmlFor="support-answer" className="font-semibold">답변 작성</label>
+            <span id="answer-count" className="text-xs text-slate-600">{answer.length} / 1,000</span>
+          </div>
+          <textarea id="support-answer" className="admin-field block min-h-32 w-full resize-y"
+            value={answer} maxLength={1000} readOnly={busy || stale} autoComplete="off" spellCheck={false}
+            aria-describedby="answer-count reply-hint" onChange={e => setAnswer(e.target.value)} />
+          <p id="reply-hint" className="text-xs text-slate-600">
+            {answer.trim() && !validAnswer(answer) ? "탭 등 제어 문자를 지워 주세요." : "등록 후에는 답변을 수정할 수 없습니다."}
+          </p>
+          {sendError && <p className="text-sm text-red-700" role="alert">{sendError}</p>}
+          <div className="flex flex-wrap justify-end gap-2 pt-2">
+            {sendError && <button type="button" disabled={busy} className="secondary-action"
+              onClick={() => onRefresh("")}>목록 새로고침</button>}
+            {!stale && <button type="submit" disabled={!validAnswer(answer) || busy} className="primary-action">
+              {busy ? "전송 중" : "답변 등록"}
+            </button>}
+          </div>
+        </form>}
+      {queue === "QUALIFICATION" && <>
           <fieldset className="border-t border-slate-200" disabled={!loaded || busy}>
             <legend className="pr-3 font-semibold">선택 자격 검토 결과</legend>
             {(Object.keys(decisions) as Decision[]).map(value => <label key={value}

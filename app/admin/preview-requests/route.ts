@@ -4,6 +4,7 @@ import {findAppUserByFirebaseUid, inspectPendingQualification, listPreviewReques
   recordAdminAccessAudit, reviewPendingQualification} from "../../../server/postgres";
 import {handlePreviewRequests} from "../../../server/preview-requests";
 import {qualificationImage} from "../../../server/preview-request-images";
+import {replySupport} from "../../../server/firebase-support-reply";
 import {listSupport, readSupport} from "../../../server/preview-support-requests";
 
 export const runtime = "nodejs";
@@ -14,7 +15,7 @@ export async function POST(request: Request) {
     request.headers.get("authorization"), request.headers.get("x-firebase-appcheck"),
     await readCommand(request).catch(() => null), {
       ...createAdminAppCheckDependencies(), verifyIdToken: verifyFirebaseIdToken,
-      findAppUserByFirebaseUid, recordAdminAccessAudit, listSupport, readSupport,
+      findAppUserByFirebaseUid, recordAdminAccessAudit, listSupport, readSupport, replySupport,
       list: listPreviewRequests, review: reviewPendingQualification,
       inspect: async (admin, {key, kind, version}) => {
         const pixels = await inspectPendingQualification(admin, key, kind, version);
