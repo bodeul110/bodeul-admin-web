@@ -85,7 +85,7 @@ export async function handlePreviewRequests(authorization: string | null, appChe
         actorAdminUserId: admin, action: "UPDATE", resourceType: "PREVIEW_SUPPORT",
         resourceId: request.queue + ":" + request.key, reason: "고객센터 문의 답변", outcome, metadata: {},
       });
-      if (!canReply(key, admin, request)) {
+      if (!await canReply(key, admin, request)) {
         await record("DENIED");
         return failure(409, "열람 확인이 만료됐습니다. 문의를 다시 열어 주세요.");
       }
@@ -128,7 +128,7 @@ export async function handlePreviewRequests(authorization: string | null, appChe
     if (!detail) return stale;
     const {pending, title, body, image, response, invalidPhoto} = detail;
     return {status: 200, body: {view: "inspect", title, body, image, response, invalidPhoto,
-      ...(key && pending && !response && {receipt: receiptFor(key, admin, request)})}};
+      ...(key && pending && !response && {receipt: await receiptFor(key, admin, request)})}};
   } catch {
     await audit("FAILED").catch(() => undefined);
     return failure(503, "검수 요청을 확인하지 못했습니다. 잠시 후 목록을 다시 확인해 주세요.");

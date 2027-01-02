@@ -1,4 +1,4 @@
-import {createHmac, timingSafeEqual} from "node:crypto";
+import {subtle} from "node:crypto";
 import type {IdentityPoolClientOptions} from "google-auth-library";
 import {validReceipt, type PreviewCommand} from "../src/previewRequests.ts";
 import type {ManagerListEnvironment} from "./manager-list-reader-policy.ts";
@@ -15,18 +15,28 @@ export function replyKey(env: ManagerListEnvironment) {
     && key && /^[a-fA-F0-9]{64}$/u.test(key) ? key : null;
 }
 
-export function receiptFor(key: string, admin: string, item: Target, time = Date.now()) {
-  const signature = createHmac("sha256", Buffer.from(key, "hex"))
-    .update(JSON.stringify(["dev:reply:v1", admin, item.queue, item.key, item.version, time]))
-    .digest("base64url");
-  return time + "." + signature;
+function receiptKey(key: string, usage: "sign" | "verify") {
+  return subtle.importKey("raw", Buffer.from(key, "hex"), {name: "HMAC", hash: "SHA-256"}, false, [usage]);
 }
 
-export function canReply(key: string, admin: string, item: Target & {receipt: string}, now = Date.now()) {
+// 인증 토큰이나 본문이 아닌 열람 대상과 담당자 식별자만 서명한다.
+function receiptData(admin: string, item: Target, time: number) {
+  return Buffer.from(JSON.stringify(["dev:reply:v1", admin, item.queue, item.key, item.version, time]));
+}
+
+export async function receiptFor(key: string, admin: string, item: Target, time = Date.now()) {
+  const signature = await subtle.sign("HMAC", await receiptKey(key, "sign"), receiptData(admin, item, time));
+  return time + "." + Buffer.from(signature).toString("base64url");
+}
+
+export async function canReply(key: string, admin: string, item: Target & {receipt: string}, now = Date.now()) {
   if (!validReceipt(item.receipt)) return false;
   const issued = Number(item.receipt.slice(0, 13));
-  return issued <= now && now - issued < lifetime
-    && timingSafeEqual(Buffer.from(receiptFor(key, admin, item, issued)), Buffer.from(item.receipt));
+  if (issued > now || now - issued >= lifetime) return false;
+  const encoded = item.receipt.slice(14);
+  const signature = Buffer.from(encoded, "base64url");
+  if (signature.toString("base64url") !== encoded) return false;
+  return subtle.verify("HMAC", await receiptKey(key, "verify"), signature, receiptData(admin, item, issued));
 }
 
 export function replyOidcOptions(getSubjectToken: () => Promise<string>): IdentityPoolClientOptions {

@@ -227,12 +227,12 @@ test("다른 담당자·문서·버전·문의함·만료된 열람과 변조된
   const key = replies.PREVIEW_SUPPORT_REPLY_SIGNING_KEY;
   const now = Date.now();
   const command = {queue: support.queue, key: support.key, version: support.version, view: "reply" as const,
-    answer: "문의 답변", receipt: receiptFor(key, "reviewer", support, now)};
-  assert.ok(canReply(key, "reviewer", command, now + 599999));
-  assert.ok(!canReply(key, "reviewer", command, now + 600000));
-  assert.ok(!canReply(key, "reviewer", command, now - 1));
+    answer: "문의 답변", receipt: await receiptFor(key, "reviewer", support, now)};
+  assert.ok(await canReply(key, "reviewer", command, now + 599999));
+  assert.ok(!await canReply(key, "reviewer", command, now + 600000));
+  assert.ok(!await canReply(key, "reviewer", command, now - 1));
   for (const change of [{key: "x".repeat(20)}, {version: "222"}, {queue: "MANAGER"},
-    {receipt: receiptFor(key, "other", support, now)}, {receipt: receiptFor(key, "reviewer", support, now - 610000)}]) {
+    {receipt: await receiptFor(key, "other", support, now)}, {receipt: await receiptFor(key, "reviewer", support, now - 610000)}]) {
     assert.equal((await send({...command, ...change}, replies)).status, 409);
   }
   for (const change of [{answer: " "}, {answer: "a".repeat(1001)}, {answer: "a\tb"}, {answer: "a\r\nb"},
@@ -244,10 +244,22 @@ test("다른 담당자·문서·버전·문의함·만료된 열람과 변조된
   assert.deepEqual(calls, []);
 });
 
+test("다른 발급 키 또는 변조된 열람 확인값으로는 답변을 저장하지 않는다", async () => {
+  const {send, calls} = fixture();
+  const key = replies.PREVIEW_SUPPORT_REPLY_SIGNING_KEY;
+  const receipt = await receiptFor(key, "reviewer", support);
+  const command = {queue: support.queue, key: support.key, version: support.version,
+    view: "reply", answer: "문의 답변", receipt};
+  const changed = receipt.slice(0, 14) + (receipt[14] === "A" ? "B" : "A") + receipt.slice(15);
+  assert.equal((await send({...command, receipt: changed}, replies)).status, 409);
+  assert.equal((await send(command, {...replies, PREVIEW_SUPPORT_REPLY_SIGNING_KEY: "cd".repeat(32)})).status, 409);
+  assert.deepEqual(calls, []);
+});
+
 test("저장 중 버전 충돌이나 쓰기 오류는 성공으로 반환하지 않는다", async () => {
   const {send, deps, audits} = fixture();
   const command = {queue: support.queue, key: support.key, version: support.version, view: "reply",
-    answer: "문의 답변", receipt: receiptFor(replies.PREVIEW_SUPPORT_REPLY_SIGNING_KEY, "reviewer", support)};
+    answer: "문의 답변", receipt: await receiptFor(replies.PREVIEW_SUPPORT_REPLY_SIGNING_KEY, "reviewer", support)};
   deps.replySupport = async () => false;
   assert.equal((await send(command, replies)).status, 409);
   deps.replySupport = async () => { throw new Error("전송 오류"); };
