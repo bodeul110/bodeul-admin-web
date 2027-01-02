@@ -1,13 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import sharp from "sharp";
-import {Timestamp} from "firebase-admin/firestore";
+import {canReply, receiptFor, replyOidcOptions} from "./preview-reply-policy.ts";
+import {updateSupport} from "./preview-support-update.ts";
+import {type Firestore, Timestamp} from "firebase-admin/firestore";
 import type {AdminAuditCommand} from "./postgres.ts";
 import {qualificationImage, supportImage} from "./preview-request-images.ts";
 import {collectSupportPage} from "./preview-support-page.ts";
 import {handlePreviewRequests, type PreviewDependencies} from "./preview-requests.ts";
 import {parseRequestResult, type RequestRow} from "../src/previewRequests.ts";
 
+const replies = {PREVIEW_SUPPORT_REPLY_ENABLED: "true", PREVIEW_SUPPORT_REPLY_SIGNING_KEY: "ab".repeat(32)};
 const dev = {
   VERCEL: "1", VERCEL_ENV: "preview", VERCEL_GIT_COMMIT_REF: "dev",
   FIREBASE_PROJECT_ID: "bodeul-dev", NEXT_PUBLIC_FIREBASE_PROJECT_ID: "bodeul-dev",
@@ -40,12 +43,13 @@ function fixture() {
     async inspect(admin, args) { calls.push(admin, args.version); return "data:image/png;base64,AAAA"; },
     async review(admin, args) { calls.push(admin, args.version, args.reason); return true; },
     async listSupport(queue, after) { calls.push(queue, after ?? "start"); return {items: [], more: false}; },
+    async replySupport(input) { calls.push(input.queue, input.key, input.answer); return true; },
     async readSupport(input) {
       calls.push(input.key);
-      return {view: "inspect", title: "문의", body: "비공개 본문", response: "", invalidPhoto: false, image: ""};
+      return {pending: true, view: "inspect", title: "문의", body: "비공개 본문", response: "", invalidPhoto: false, image: ""};
     },
   };
-  return {audits, calls, deps, send: (command: unknown, env: Partial<typeof dev> = {}) =>
+  return {audits, calls, deps, send: (command: unknown, env: Record<string, string | undefined> = {}) =>
     handlePreviewRequests("Bearer test-token", "test-check", command, deps, {...dev, ...env})};
 }
 
@@ -181,4 +185,109 @@ test("Android의 RGB565 색과 크기를 복원하고 JPEG는 축소본만 메�
   assert.deepEqual([meta.width, meta.height, meta.exif, meta.orientation], [120, 300, undefined, undefined]);
   assert.throws(() => parseRequestResult({view: "inspect", title: "", body: "", response: "", image: "https://example.com/photo",
     invalidPhoto: false}, support));
+});
+
+test("열람 권한과 무관하게 답변 설정은 기본적으로 꺼진다", async () => {
+  const {send, deps} = fixture();
+  for (const env of [{}, {...replies, PREVIEW_SUPPORT_REPLY_ENABLED: "false"},
+    {...replies, PREVIEW_SUPPORT_REPLY_SIGNING_KEY: "invalid"}, {...replies, GOOGLE_APPLICATION_CREDENTIALS: "unexpected"}]) {
+    const detail = await send(support, env);
+    assert.equal(detail.status, 200);
+    assert.ok(!("receipt" in detail.body) && !("pending" in detail.body));
+  }
+  const current = deps.readSupport;
+  deps.readSupport = async input => ({...(await current(input))!, pending: false, response: "저장한 답변"});
+  assert.ok(!("receipt" in (await send(support, replies)).body));
+  const config = replyOidcOptions(async () => "test");
+  assert.match(config.audience, /providers\/support-reply$/);
+  assert.match(config.service_account_impersonation_url!, /admin-support-reply-dev@bodeul-dev/);
+  assert.deepEqual(config.scopes, ["https://www.googleapis.com/auth/datastore"]);
+});
+
+test("두 문의함의 본문 열람과 수정 시도가 별도 감사되고 답변 원문 및 확인값은 기록하지 않는다", async () => {
+  for (const queue of ["CLIENT", "MANAGER"] as const) {
+    const {send, calls, audits} = fixture();
+    const input = {...support, queue};
+    const result = parseRequestResult((await send(input, replies)).body, input);
+    assert.ok(result.view === "inspect" && result.receipt);
+    const command = {view: "reply", queue, key: input.key, version: input.version, answer: "  안녕하세요\n고객센터 답변입니다.  ",
+      receipt: result.receipt} as const;
+    assert.equal((await send(command)).status, 404);
+    const response = await send(command, replies);
+    assert.deepEqual(parseRequestResult(response.body, command), {view: "reply"});
+    assert.deepEqual(calls, [input.key, queue, input.key, command.answer.trim()]);
+    assert.deepEqual(audits.map(entry => entry.action), ["RAW_VIEW", "UPDATE"]);
+    assert.ok(!JSON.stringify(audits).includes(command.receipt));
+    assert.ok(!JSON.stringify(audits).includes("안녕하세요"));
+  }
+});
+
+test("다른 담당자·문서·버전·문의함·만료된 열람과 변조된 답변은 쓰지 않는다", async () => {
+  const {send, calls, deps} = fixture();
+  const key = replies.PREVIEW_SUPPORT_REPLY_SIGNING_KEY;
+  const now = Date.now();
+  const command = {queue: support.queue, key: support.key, version: support.version, view: "reply" as const,
+    answer: "문의 답변", receipt: await receiptFor(key, "reviewer", support, now)};
+  assert.ok(await canReply(key, "reviewer", command, now + 599999));
+  assert.ok(!await canReply(key, "reviewer", command, now + 600000));
+  assert.ok(!await canReply(key, "reviewer", command, now - 1));
+  for (const change of [{key: "x".repeat(20)}, {version: "222"}, {queue: "MANAGER"},
+    {receipt: await receiptFor(key, "other", support, now)}, {receipt: await receiptFor(key, "reviewer", support, now - 610000)}]) {
+    assert.equal((await send({...command, ...change}, replies)).status, 409);
+  }
+  for (const change of [{answer: " "}, {answer: "a".repeat(1001)}, {answer: "a\tb"}, {answer: "a\r\nb"},
+    {receipt: "invalid"}, {admin: "admin"}, {queue: "QUALIFICATION"}, {answer: 99}]) {
+    assert.equal((await send({...command, ...change}, replies)).status, 400);
+  }
+  deps.recordAdminAccessAudit = async () => { throw new Error("감사 실패"); };
+  assert.equal((await send(command, replies)).status, 503);
+  assert.deepEqual(calls, []);
+});
+
+test("다른 발급 키 또는 변조된 열람 확인값으로는 답변을 저장하지 않는다", async () => {
+  const {send, calls} = fixture();
+  const key = replies.PREVIEW_SUPPORT_REPLY_SIGNING_KEY;
+  const receipt = await receiptFor(key, "reviewer", support);
+  const command = {queue: support.queue, key: support.key, version: support.version,
+    view: "reply", answer: "문의 답변", receipt};
+  const changed = receipt.slice(0, 14) + (receipt[14] === "A" ? "B" : "A") + receipt.slice(15);
+  assert.equal((await send({...command, receipt: changed}, replies)).status, 409);
+  assert.equal((await send(command, {...replies, PREVIEW_SUPPORT_REPLY_SIGNING_KEY: "cd".repeat(32)})).status, 409);
+  assert.deepEqual(calls, []);
+});
+
+test("저장 중 버전 충돌이나 쓰기 오류는 성공으로 반환하지 않는다", async () => {
+  const {send, deps, audits} = fixture();
+  const command = {queue: support.queue, key: support.key, version: support.version, view: "reply",
+    answer: "문의 답변", receipt: await receiptFor(replies.PREVIEW_SUPPORT_REPLY_SIGNING_KEY, "reviewer", support)};
+  deps.replySupport = async () => false;
+  assert.equal((await send(command, replies)).status, 409);
+  deps.replySupport = async () => { throw new Error("전송 오류"); };
+  assert.equal((await send(command, replies)).status, 503);
+  assert.deepEqual(audits.map(it => it.outcome), ["ALLOWED", "FAILED", "ALLOWED", "FAILED"]);
+});
+
+test("문서 갱신은 나노초 버전이 같을 때 한 번만 허용하고 환자·보호자의 미읽음 상태만 초기화한다", async () => {
+  for (const queue of ["CLIENT", "MANAGER"] as const) {
+    let answered = false;
+    const db = {collection(path: string) {
+      assert.equal(path, queue === "CLIENT" ? "clientSupportRequests" : "supportInquiries");
+      return {doc(id: string) {
+        assert.equal(id, support.key);
+        return {async update(changes: Record<string, unknown>, condition: {lastUpdateTime: Timestamp}) {
+          assert.ok(condition.lastUpdateTime.isEqual(new Timestamp(1893045798, 999211000)));
+          if (answered) throw {code: 9};
+          answered = true;
+          assert.equal(changes.status, "ANSWERED");
+          assert.equal(changes.responseText, "답변");
+          assert.ok(changes.respondedAt);
+          assert.equal(changes.responseReadByUser, queue === "CLIENT" ? false : undefined);
+          assert.equal(changes.responseReminderCount, queue === "CLIENT" ? 0 : undefined);
+        }};
+      }};
+    }} as unknown as Firestore;
+    const request = {view: "reply" as const, key: support.key, version: support.version, queue, answer: "답변"};
+    assert.equal(await updateSupport(db, request), true);
+    assert.equal(await updateSupport(db, request), false);
+  }
 });

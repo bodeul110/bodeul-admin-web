@@ -68,7 +68,7 @@ export function PreviewRequestsPanel({user}: {user: User}) {
       <div className="flex flex-wrap items-center justify-between gap-2 pt-5">
         <h2 className="text-base font-bold">{queues[queue]}</h2>
         <span className="text-xs text-slate-600">{queue === "WITHDRAWAL" ? "접수 내역 · 계정 유지"
-          : queue === "QUALIFICATION" ? "검토 대기 · 가입 심사와 별도" : "최근 접수순 · 읽기 전용"}</span>
+          : queue === "QUALIFICATION" ? "검토 대기 · 가입 심사와 별도" : result.replies ? "최근 접수순" : "최근 접수순 · 읽기 전용"}</span>
       </div>
       {result.omitted && <p role="status" className="py-3 text-sm text-amber-900">
         {result.items.length ? "형식을 확인할 수 없는 문의는 목록에서 제외했습니다."
